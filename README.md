@@ -1,9 +1,25 @@
 # zpython
 
-Ahead-of-time compiler from Python to native code (research stage).
+A compiler from Python to native code, written in Zig. Planning stage: there is no code yet.
 
-- [RESEARCH.md](RESEARCH.md) — prior art, why Python is hard to compile,
-  recommended architecture (typed fast tier + generic tier, Zig backend,
-  LLVM, reference counting with a cycle collector) and open questions.
+| | What it does |
+|---|---|
+| `zpython build` | Compiles ahead of time through LLVM into a standalone executable |
+| `zpython run` | Compiles while the program runs: [zjit](https://github.com/pyrlyn/zjit) first, LLVM for hot code |
+| `--memory=gc` | Counts references and collects cycles through [zgc](https://github.com/pyrlyn/zgc) (default) |
+| `--memory=arc` | Counts references only; cycles leak and can be reported |
 
-Sibling projects: [zgo](https://github.com/pyrlyn/zgo), [zjar](https://github.com/pyrlyn/zjar).
+## Documents
+
+- [RESEARCH.md](RESEARCH.md): prior art, why Python is hard to compile, and the reasons for this design.
+- [PLAN.md](PLAN.md): architecture, decisions, open questions, phases and the list of tasks.
+- [plan/](plan/): one folder for each task.
+- [AGENT_PROMPT.md](AGENT_PROMPT.md): instructions for a coding agent that works through the plan.
+
+Sibling projects: [zgo](https://github.com/pyrlyn/zgo), [zrust](https://github.com/pyrlyn/zrust), [zjar](https://github.com/pyrlyn/zjar).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
+
+zpython is an independent project. It is not affiliated with or endorsed by the Python Software Foundation.

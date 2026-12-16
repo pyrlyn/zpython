@@ -1,15 +1,25 @@
 # zpython — Research: compiling Python to native code
 
-Status: research, December 2026. Nothing here is decided. Recommendations are
-marked **Recommendation**; choices that belong to the project owner are listed
-in [§11 Open questions](#11-open-questions).
+Status: research, December 2026. Two things are decided by the owner:
+
+- **Two compilation modes:** ahead of time through LLVM, and a JIT that uses
+  LLVM IR together with [zjit](https://github.com/pyrlyn/zjit), the code
+  generator [zrust](https://github.com/pyrlyn/zrust) uses.
+- **Two memory modes:** GC through [zgc](https://github.com/pyrlyn/zgc), or ARC.
+
+Everything else is a recommendation, marked **Recommendation**. Choices that
+belong to the owner are in [§11 Open questions](#11-open-questions). The plan
+built on this research is [PLAN.md](PLAN.md).
+
+Two names need care. `zjit` here is pyrlyn/zjit, not Ruby's ZJIT. `zgc` is
+pyrlyn/zgc, not the Java ZGC.
 
 zpython is meant to sit next to its sibling projects
 [pyrlyn/zgo](https://github.com/pyrlyn/zgo) (Go → LLVM, Zig backend, ARC) and
 [pyrlyn/zjar](https://github.com/pyrlyn/zjar) (JAR → native, Zig + LLVM). This
-document asks one question: **what would it take to compile Python ahead of
-time into a native executable, and which design gives the best trade-off
-between compatibility and speed?**
+document asks one question: **what would it take to compile Python to native
+code, both ahead of time and at run time, and which design gives the best
+trade-off between compatibility and speed?**
 
 ---
 
@@ -26,7 +36,7 @@ between compatibility and speed?**
 9. [Testing and measuring](#9-testing-and-measuring)
 10. [Risks](#10-risks)
 11. [Open questions](#11-open-questions)
-12. [Suggested next steps](#12-suggested-next-steps)
+12. [Next steps](#12-next-steps)
 13. [References](#13-references)
 
 ---
@@ -44,9 +54,9 @@ what they keep of Python and what they give up.
 | **D. Superset language** | native code | Python look and feel | it is a different language; typed annotations are mandatory for speed | Mojo, Cython `.pyx` |
 | **E. JIT** | machine code at run time | full semantics | not ahead of time; warm-up; memory | PyPy, CPython's experimental JIT, Cinder, Pyston |
 
-zpython, by its name and family, is an ahead-of-time compiler (B, C or a
-hybrid of the two). E is out of scope, but its type-specialisation and
-guard techniques are relevant (§4).
+zpython combines a hybrid of B and C for ahead-of-time builds with E for
+running a program directly. Both modes share one frontend, one IR and one
+runtime (§6).
 
 ---
 
@@ -203,7 +213,9 @@ extension support (cpyext) is slow — the clearest evidence that
 
 **CPython** — specialising adaptive interpreter (PEP 659, 3.11+) does inline
 caches and quickening. The experimental copy-and-patch JIT (3.13+) did not
-become a supported component: PEP 836 was withdrawn in October 2026.
+become a supported component: PEP 836 was withdrawn in October 2026, and LWN
+expects the JIT to leave CPython's main branch early in the 3.16 cycle. The PEP
+reports a geometric mean gain of 4–12% over the interpreter for 3.15.
 Free-threading (PEP 703) uses **biased reference counting**, immortal
 objects and per-object locks; this is the reference for a thread-safe RC
 runtime.
@@ -213,6 +225,25 @@ runtime.
 and JIT with unboxed primitives; untyped modules interoperate at
 boundaries with checks. Strongest evidence that **gradual typing with
 boundary checks works at production scale.**
+
+Its successor **CinderX** is an extension for stock CPython 3.14+. It is a
+method JIT: bytecode → typed SSA (HIR) → LIR → machine code. Reference counts
+are explicit in HIR and inserted by the last HIR pass, which classifies each
+value as uncounted, borrowed or owned. Guards carry a frame state, and a
+failing guard rebuilds the frame and continues in the interpreter.
+
+**Unladen Swallow** (Google, 2009–2011) — a CPython fork with an LLVM JIT, and
+the direct precedent for "Python through LLVM at run time". PEP 3146 reports
+1.0–2.9x on most benchmarks against a goal of 5x, peak memory 1.1–7.9x that of
+CPython, start-up 1.4–2.5x slower, and a stripped binary of 12 MB instead of
+1.3–1.6 MB. The retrospective calls LLVM's code generation good but expensive
+and says the useful optimisations need run-time type feedback, which LLVM does
+not supply.
+
+**Pyston** — started with an LLVM tier (2014). Its second version replaced it
+with a very low-overhead DynASM JIT, quickening and attribute caches, and
+claims roughly 30% on web macrobenchmarks. The repository was archived in
+November 2026.
 
 **HPy** — a handle-based C API designed to be implementable efficiently on
 runtimes that are not CPython. Few extensions have migrated, so it cannot be
@@ -242,8 +273,8 @@ up designing a new language; zpython should stay with real Python.
    level and class bodies at compile time turns decorators, `dataclass`,
    `enum`, `namedtuple`, `functools.wraps` and most metaclasses into
    constants the compiler can see.
-4. **Do not change `int` semantics silently.** Codon's 64-bit ints are its
-   most-cited incompatibility. Overflow-checked `i64` with promotion to a
+4. **Do not change `int` semantics silently.** Codon's 64-bit ints are a
+   visible incompatibility. Overflow-checked `i64` with promotion to a
    big integer costs one branch on the fast path (`llvm.sadd.with.overflow`).
 5. **Emulating the CPython C API on a foreign object model is slow**
    (PyPy cpyext). Either be layout-compatible or bridge at coarse grain.
@@ -256,6 +287,13 @@ up designing a new language; zpython should stay with real Python.
    free on the happy path but costs microseconds per throw; `StopIteration`
    and `KeyError` are thrown constantly. Nuitka and CPython use
    error-flag returns. Zig error unions map onto this directly.
+8. **LLVM must not be the only JIT tier.** Unladen Swallow and the first Pyston
+   both paid for it in compile time and memory. A cheap baseline tier has to
+   make code runnable at once; LLVM is worth its cost only on hot code with
+   type feedback, compiled in the background.
+9. **A JIT on top of CPython's object model gains little.** CPython's own JIT
+   reached 4–12%. The large gains (PyPy, Codon) come from owning the object
+   model: unboxed values, shapes and removed reference counts.
 
 ---
 
@@ -284,18 +322,25 @@ unknown strings), and report it clearly.
 | Use CPython's `ast` module, serialise to zpython IR | exact parser, free with every release | needs CPython on the build machine |
 | Front in Python, back in Zig (like zgo's Go front + Zig back) | build-time evaluation (§6.2) needs a Python interpreter anyway | two languages, bootstrap question |
 
-**Recommendation:** the frontend in Python running on the host CPython
-(pinned version), using `ast` and `symtable`, plus build-time execution of
-module top levels. It emits a serialised typed IR ("ZPIR") consumed by the
-Zig backend. This mirrors zgo's `zgo-front` (Go) → Zig backend split. A
-self-hosted Zig parser can come later if build-time execution is replaced
-by an abstract interpreter.
+**Recommendation:** a parser in Zig. An earlier version of this document
+recommended CPython's `ast` module. The JIT mode changes the answer:
+
+- `zpython run` compiles at run time. A frontend hosted on CPython would make
+  every program start a second Python and depend on one being installed.
+- `eval`, `exec` and `compile` need the frontend inside the process.
+- Build-time execution (§6.2) no longer needs CPython: the JIT can run module
+  top levels itself, on zpython's own objects.
+
+CPython stays as the **test oracle**. Its `ast.dump` output gives an exact
+check of the Zig parser on the whole standard library, so the risk of a parser
+that drifts from the grammar is easy to control.
 
 ### 5.3 Type information
 
 Sources, in decreasing trust:
 
-1. **Build-time facts** — values that exist after running the module top
+1. **Build-time facts** — definitions the compiler can see in the source, or,
+   with build-time execution, values that exist after running the module top
    level: classes, functions, decorators, constants, `Final`, `Enum`.
 2. **Local inference** — literals, constructor calls, operator results on
    known types, flow-sensitive narrowing (`isinstance`, `is None`).
@@ -315,10 +360,10 @@ guarantees for those who want them.
 | Feature | Plan |
 |---|---|
 | monkey-patching module globals / builtins | allowed; the compiler assumes "not rebound" for builtins and globals it can see are never stored to, guarded by a per-module version counter checked on store (cheap) |
-| patching classes after definition | classes are frozen after build time by default ("sealed"); unsealed classes (detected by stores to class attributes, or `--open-classes`) use dict-based dispatch |
+| patching classes after definition | allowed; classes carry a version. Code that assumed a layout or method checks the version (AOT) or is invalidated (JIT). `--sealed-classes` forbids patching and removes the checks |
 | instance attributes outside `__init__` | hidden-class/shape objects (PyPy maps), dict fallback |
 | `__getattr__`, descriptors, metaclasses | supported in the generic tier; known descriptors (`property`, `staticmethod`, `classmethod`, `functools.cached_property`) specialised |
-| `eval`/`exec`/`compile` of strings | unsupported in M0–M6; later optional embedded interpreter |
+| `eval`/`exec`/`compile` of strings | JIT mode: supported, the compiler is in the process. AOT mode: an error at run time that names the call. CPython's `dataclasses` and `namedtuple` use them, so AOT needs replacements |
 | `sys._getframe`, `f_locals`, tracing (`sys.settrace`) | unsupported by default; shadow frames available behind a flag for tracebacks and `inspect` |
 | dynamic `import` by name | allowed if the module set is closed at build time (`--include`), otherwise error at run time |
 | `__del__`, `weakref` | supported; deterministic for acyclic garbage, like CPython |
@@ -328,42 +373,43 @@ guarantees for those who want them.
 ## 6. Recommended architecture
 
 ```
- .py sources
-     │
-     ▼
- zpython-front  (Python, runs on the host CPython)
-   ├─ parse (ast, symtable)
-   ├─ build-time execution of module top levels (sandboxed import)
-   ├─ snapshot of classes / functions / constants
-   ├─ type inference + monomorphisation
-   └─ emit ZPIR (typed, SSA, serialised)
-     │
-     ▼
- zpython backend  (Zig)
-   ├─ ZPIR verifier
-   ├─ lowering to MIR (shared design with zgo)
-   ├─ generator / coroutine state machines
-   ├─ exception lowering to error returns
-   ├─ RC insertion + RC elision (escape analysis, borrow inference)
-   └─ LLVM IR via LLVM C API
-     │
-     ▼
- LLVM (O2/O3, LTO with runtime)  →  object files
-     │
-     ▼
- zig cc / lld  + libzpyrt (Zig runtime)  →  native executable
+                 .py sources
+                      │
+                      ▼
+        frontend (Zig): parser, scopes
+                      │
+                      ▼
+        MIR (typed SSA, explicit ownership)
+        generators, exceptions, RC insertion
+                      │
+      ┌───────────────┴────────────────┐
+      ▼                                ▼
+ zpython build (AOT)             zpython run (JIT)
+ inference, RC elision           tier 1: MIR → zjit IR → machine code
+ MIR → LLVM IR → object          tier 2: hot code + type feedback
+ link with libzpyrt                      MIR → LLVM IR → ORC
+      │                                │
+      └───────────────┬────────────────┘
+                      ▼
+       libzpyrt (Zig): objects, builtins, stdlib
+                      │
+          memory: GC (zgc) or ARC
 ```
 
 ### 6.1 Why share with zgo
 
 zgo already plans an MIR, ARC insertion/optimisation, a trial-deletion
 cycle collector and an LLVM C API emitter in Zig. zpython's backend after
-ZPIR is the same problem with a different object model. **Recommendation:**
+the frontend is the same problem with a different object model. **Recommendation:**
 factor the shared parts (MIR, RC passes, cycle collector, LLVM emitter,
 driver) into a common Zig package once zgo's M-stages stabilise, rather than
 copying.
 
 ### 6.2 Build-time execution
+
+**Recommendation:** not in the first milestones. Compile each module top level
+as ordinary code that runs at program start, as CPython does. Add build-time
+execution later as an opt-in start-up optimisation, run by zpython's own JIT.
 
 Running user code at compile time is powerful and dangerous:
 
@@ -396,17 +442,91 @@ on top unchanged once its C accelerators exist (§8).
 
 ### 6.5 Threads
 
-Target the free-threaded model from day one: no GIL. Use biased reference
-counting (owner thread non-atomic, other threads atomic) and immortal
-objects for constants, as in PEP 703. Container operations take per-object
-locks only when the object is shared (bit in header). A `--single-thread`
-build drops atomics entirely.
+The target is the free-threaded model of PEP 703: biased reference counting,
+immortal constants and per-object locks on containers. It cannot be the first
+step, because the collectors in zgc run on a single mutator thread: counts are
+plain 32-bit fields, and the trial-deletion collectors keep their state in
+global variables.
+
+**Recommendation:** start with one global runtime lock, the model every Python
+program already works with. Keep every count behind a MIR operation, so that a
+thread-safe count can replace it in one place once zgc supports more than one
+mutator.
+
+### 6.6 JIT mode: LLVM IR plus zjit
+
+What the two code generators offer (zjit at
+[`6ace677`](https://github.com/pyrlyn/zjit/commit/6ace6776e8e281911a7916f83870b47226132785),
+LLVM 22):
+
+| | zjit | LLVM through ORC |
+|---|---|---|
+| Role | baseline tier, every function | optimising tier, hot functions |
+| Input | its own IR, built in memory | LLVM IR |
+| Strength | fast emission, small, pure Zig | code quality |
+| Weakness | fewer optimisations | compile time, memory, a large library |
+| Hosts | macOS, Linux, Windows; x86-64 and AArch64 for full IR | the same and more |
+
+zjit does not read LLVM IR. zrust solves the same problem by lowering its own
+mid-level IR to each generator separately, and zpython can do the same:
+
+| Option | Cost |
+|---|---|
+| **MIR → zjit IR and MIR → LLVM IR** (zrust's way) | two lowerings to keep in step |
+| MIR → LLVM IR → zjit IR | one lowering, but every baseline compile pays for LLVM, and a translator for LLVM IR has to be written |
+
+**Recommendation:** two lowerings from one MIR. The generic tier is mostly
+calls into the runtime, so each lowering is small, and the baseline tier works
+without loading LLVM at all.
+
+Gaps found in zjit's IR that the baseline has to work around or fix upstream:
+
+- No add, subtract or multiply that reports overflow. Addition can test the
+  signs of its operands and result. Multiplication needs a runtime call or a
+  new instruction.
+- No atomic operations, which matters only for free threading.
+- No deoptimisation, stack maps or patchable code. Its tiered engine switches
+  tiers at calls only and frees old code only when the engine is destroyed.
+- `JitPool`, which packs functions into shared memory, is not thread-safe. Its
+  `JitRuntime` maps at least 16 KiB for each function, too much for thousands
+  of Python functions.
+
+**Deoptimisation.** LLVM's stack maps, patch points and statepoints are all
+documented as experimental, with no compatibility between releases, and zjit
+has none. **Recommendation:** do not depend on them. Give every function a
+canonical frame in memory, as Stator's baseline JIT does. Baseline code keeps
+locals there. Optimised code keeps them in registers, and each guard has a cold
+exit block that stores the live values into the frame and jumps to the
+baseline's entry for that point. This is ordinary IR in both generators. Its
+cost is code size in cold blocks, which a spike should measure first.
+
+Inline caches need no code patching either: each site owns a small data record
+(version, slot, target) that the code loads.
+
+### 6.7 What each mode is for
+
+| | `zpython build` (AOT) | `zpython run` (JIT) |
+|---|---|---|
+| Result | standalone executable | runs the program in place |
+| Type knowledge | annotations, inference | the same, plus observed types |
+| Wrong guess | generic path in the same binary | exit to baseline code |
+| `eval`/`exec` | no | yes |
+| Start-up | native | pays for compilation |
+| LLVM at run time | no | only for the second tier |
+
+Both must produce the same output for the same program. That gives a strong
+test: each mode is an oracle for the other, beside CPython.
 
 ---
 
 ## 7. Runtime and object model
 
 ### 7.1 Values
+
+Tagging matters because of the integers. NaN-boxing leaves about 48 bits for a
+small int but keeps floats out of the heap. Low-bit tagging gives 63-bit ints
+and allocates floats in the generic tier. **Recommendation:** low-bit tagging,
+confirmed by a spike, because unboxed floats are the typed tier's job.
 
 - **Unboxed in the typed tier:** `int` as `i64` with overflow branch to
   big-int, `float` as `f64`, `bool` as `i1`, `None` as unit, small tuples as
@@ -431,15 +551,61 @@ build drops atomics entirely.
 
 ### 7.3 Memory
 
-Reference counting is Python's semantics, so it is not a compromise here:
+#### What zgc provides
+
+Both memory modes count references. None of zgc's collectors is a classic
+tracing GC: each one is reference counting plus a way to find cycles.
+
+| zgc collector | Cycles | When an object without cycles dies | Fit for Python |
+|---|---|---|---|
+| `perceus` | collected, synchronous | at once | **GC mode default** |
+| `incremental` | collected in time slices | at once | GC mode, shorter pauses |
+| `epoch` | collected on a background thread | later | gated: delays `__del__` and closing files |
+| `compact` | collected, small collector | at once | not needed at first |
+| `rc` | leak | at once | **ARC mode** |
+
+This is good news. One object header, one ownership pass and one code generator
+serve both modes, and the mode only selects the library that is linked:
+
+- **`--memory=gc`** (default): counting plus cycle collection, the behaviour
+  CPython users know.
+- **`--memory=arc`**: counting only. No collector and no pauses, but cycles are
+  never freed. zkotlin has the same switch and the same rule. zpython should
+  report leaked cycles on request and point to `weakref`.
+
+The language reference calls immediate destruction a CPython implementation
+detail, but much code depends on it, so both modes should keep it.
+
+#### What Python needs and zgc lacks
+
+- **Finalizers.** Python calls every `__del__` and weak reference callback of a
+  garbage cycle before it destroys the cycle, and an object may bring itself
+  back to life. zgc has no hook between finding garbage and freeing it. This
+  needs a change in zgc.
+- **More than one mutator thread** (§6.5).
+- **Introspection** for the `gc` module: `get_objects`, `freeze`, generations.
+
+#### Where Python makes counting harder
+
+- Almost every container can be part of a cycle, so most objects go to the
+  collector's traced region. In other languages types rule most objects out.
+- Cycles are common: every class refers to itself through its MRO, a nested
+  recursive function refers to itself through its closure, and an exception can
+  refer to the frame that holds it. ARC mode must treat classes and modules as
+  immortal and avoid keeping frames in tracebacks, or ordinary programs leak.
+- **Release at last use**, which zkotlin applies, is visible in Python: a local
+  lives until it is rebound, deleted or the function returns. Early release is
+  correct only for values whose destruction cannot run user code.
+
+#### Counting and allocation
 
 - RC insertion on MIR, elision via escape analysis and borrowed references
   (Lobster and Swift-style; the same passes as zgo).
-- Trial-deletion (synchronous Bacon–Rajan) cycle collector over container
-  objects, triggered by allocation thresholds — the same policy family as
-  CPython's `gc` module. `gc.collect()`, `gc.disable()` work.
-- Allocator: size-class arenas per thread (mimalloc-like), as CPython 3.13+
-  free-threading uses mimalloc.
+- Allocation goes through zgc's regions. `gc.collect()` and `gc.disable()` map
+  to the collector in GC mode.
+- A lesson from CPython: 3.14.0–3.14.4 shipped an incremental collector and
+  returned to the generational one in 3.14.5 because garbage piled up. Measure
+  peak memory as well as pauses before changing the default collector.
 
 ---
 
@@ -512,6 +678,10 @@ separate, later optimisation.
 | Generic tier is no faster than CPython | "why bother" | the generic tier is a correctness net; speed comes from the typed tier and RC elision |
 | Python versions keep moving (grammar, `typing`) | maintenance | pin one version per release; frontend uses host `ast` |
 | Overlap with zgo backend causes coupling | slows both | share only after zgo's MIR stabilises; versioned shared package |
+| Two code generators and two memory modes | four configurations to keep correct | one MIR, one runtime; run every test in all four |
+| LLVM makes the JIT slow and large, as in Unladen Swallow | JIT mode loses to CPython on short programs | zjit baseline first; load LLVM only when a function is hot |
+| zjit and zgc lack features zpython needs | blocked tasks | list gaps in early spikes; fix upstream, not in a fork |
+| Python leaks under ARC mode | memory growth users do not expect | GC mode is the default; leak report; documentation |
 
 ---
 
@@ -519,49 +689,17 @@ separate, later optimisation.
 
 These are the owner's to decide.
 
-1. **Scope:** S2 (static subset, Codon-like) or S3 (hybrid with generic
-   tier)? This research recommends S3, staged.
-2. **Pinned Python version:** 3.14 (stable, free-threading officially
-   supported, lazy annotations) or 3.15 (released October 2026)?
-3. **Frontend language:** Python on the host CPython (recommended) or a
-   parser in Zig from the start?
-4. **Build-time execution of module top levels:** default on (recommended),
-   opt-in, or not at all?
-5. **Integer semantics:** exact Python ints by default with overflow
-   promotion (recommended), or `i64` by default like Codon?
-6. **C extensions:** none, CPython bridge (recommended later), or C API
-   emulation?
-7. **Shared backend with zgo:** common Zig package, or independent copy?
-8. **Targets:** macOS arm64 + Linux x86_64/arm64 first, as in zgo?
-9. **Product focus:** standalone CLI tools/services (startup + distribution)
-   or compute kernels (raw speed)? This decides which milestones come first.
+[PLAN.md](PLAN.md) lists each question with the default it assumes until the
+owner decides. Settled since the first version of this document: the project
+has both an AOT and a JIT mode, and both a GC and an ARC memory mode.
 
 ---
 
-## 12. Suggested next steps
+## 12. Next steps
 
-If S3 is accepted, a plan document (`PLAN.md`) would turn this into tasks.
-A first sketch of milestones:
-
-- **M0** — repo scaffold (Zig build, mise, CI), frontend parses a file and
-  emits ZPIR for functions on `int`/`float`/`bool`; backend compiles to an
-  executable; differential test harness against CPython.
-- **M1** — typed tier: functions, loops, `if`, exact `int` with overflow
-  promotion, `float`, `str` basics, `list`/`dict`/`tuple` of known types,
-  `print`.
-- **M2** — classes (sealed), methods, inheritance, `__init__`, special
-  methods for operators; RC insertion without elision.
-- **M3** — exceptions (error returns, tracebacks), generators, closures,
-  comprehensions.
-- **M4** — generic tier: boxed values, dynamic dispatch, descriptors,
-  `__getattr__`, open classes; mixed typed/generic code with boundary
-  checks.
-- **M5** — build-time execution of module top levels, imports, pure-Python
-  stdlib modules compile.
-- **M6** — RC elision, cycle collector, benchmarks published.
-- **M7** — Zig replacements for core C modules (§8.1 groups 1–2).
-- **M8** — threads (biased RC), `asyncio`.
-- **M9** — CPython bridge for C extensions.
+[PLAN.md](PLAN.md) turns this research into an architecture, phases and tasks.
+[AGENT_PROMPT.md](AGENT_PROMPT.md) tells a coding agent how to work through
+them.
 
 ---
 
@@ -592,11 +730,33 @@ Approach D/E and runtime techniques:
 - PEP 667 (`locals()` semantics) — https://peps.python.org/pep-0667/
 - PEP 649 / 749 (deferred annotations) — https://peps.python.org/pep-0649/
 - PEP 836 (supported JIT, withdrawn) — https://peps.python.org/pep-0836/
-- Cinder / Static Python — https://github.com/facebookincubator/cinder
+- CPython JIT removal — https://lwn.net/Articles/1102102/
+- CPython 3.14 GC change — https://github.com/python/cpython/blob/main/Doc/whatsnew/3.14.rst
+- Cinder / Static Python — https://github.com/facebookincubator/cinder;
+  Lu et al., "Gradual Soundness: Lessons from Static Python",
+  https://arxiv.org/abs/2206.13831
+- CinderX JIT internals — https://facebookincubator.github.io/cinderx/jit
+- Unladen Swallow — https://peps.python.org/pep-3146/ and
+  http://qinsb.blogspot.com/2011/03/unladen-swallow-retrospective.html
+- Pyston — https://github.com/pyston/pyston
 - HPy — https://hpyproject.org/
 - Mojo — https://www.modular.com/mojo
 
+Code generation:
+- zjit — https://github.com/pyrlyn/zjit (`docs/OPTIMIZER.md`,
+  `docs/LIMITATIONS.md`, `src/core/ir.zig`)
+- zrust's use of zjit — https://github.com/pyrlyn/zrust/blob/main/docs/ZJIT.md
+- LLVM ORC — https://llvm.org/docs/ORCv2.html
+- LLVM stack maps and patch points — https://llvm.org/docs/StackMaps.html
+- LLVM statepoints — https://llvm.org/docs/Statepoints.html
+
 Memory management:
+- zgc — https://github.com/pyrlyn/zgc (`zgc.h`, `docs/architecture.md`)
+- zkotlin ARC mode — https://github.com/pyrlyn/zkotlin/blob/main/compiler/docs/arc.md
+- Reinking et al., "Perceus: Garbage Free Reference Counting with Reuse",
+  PLDI 2021.
+- Python data model, object lifetime —
+  https://docs.python.org/3/reference/datamodel.html
 - Bacon & Rajan, "Concurrent Cycle Collection in Reference Counted
   Systems", ECOOP 2001.
 - Choi, Shull, Torrellas, "Biased Reference Counting", PACT 2018.
