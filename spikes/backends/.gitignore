@@ -1,0 +1,5 @@
+build/
+__pycache__/
+zjit_host/.zig-cache/
+zjit_host/zig-out/
+zjit_host/zig-pkg/

@@ -1,0 +1,13 @@
+.{
+    .name = .zjit_host,
+    .version = "0.0.0",
+    .fingerprint = 0x1812338c15e2ad1e,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zjit = .{
+            .url = "git+https://github.com/pyrlyn/zjit#6ace6776e8e281911a7916f83870b47226132785",
+            .hash = "zjit-0.4.0-thJb0UlaKAHaNrtqujEW1gwh9G8d_bEAHyFIId4Afxve",
+        },
+    },
+    .paths = .{""},
+}
