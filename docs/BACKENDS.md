@@ -1,7 +1,8 @@
 # Code generation backends: LLVM AOT, LLVM JIT and ZJIT
 
-Status: research, 2026-12-17. One point is decided by the owner: **types come from annotations, including
-those written with the `typing` module, and annotated code gets typed code generation**
+Status: research, 2026-12-17. Two points are decided by the owner: **types come from annotations, including
+those written with the `typing` module, and annotated code gets typed code generation**; and **code
+without annotations has two modes, slower boxed code or a compile error**
 ([section 5.1](#51-types-come-from-annotations)). The rest is a recommendation. The document covers how zpython should turn typed and
 untyped Python into machine code. Language scope, object model and standard library are the subject of
 the general research in [pull request 1](https://github.com/pyrlyn/zpython/pull/1).
@@ -220,9 +221,25 @@ CPython 3.14:
 - `bool` is accepted where `int` is annotated. Converting it to an integer turns `True` into `1` when
   printed.
 
-**Code without annotations** is compiled to boxed values: correct, but with no promise of speed. Whether
-it should be accepted at all is still open ([section 8](#8-open-questions-for-the-owner)). The compiler
-should report which functions stay boxed and why, so that users know where an annotation would help.
+**Code without annotations has two modes** (owner's decision, 2026-12-17):
+
+| Mode | Code without annotations | Suits |
+|---|---|---|
+| permissive | compiled to boxed values: correct, with no promise of speed | existing programs and third-party packages |
+| strict | refused with an error that names the place and the missing annotation | code that must be fast throughout |
+
+Names and the default are not decided. We suggest permissive as the default and a `--strict` flag, because
+strict mode would reject most existing packages. Other details to settle with the implementation:
+
+- **What strict requires.** We suggest annotated parameters and results for every function, with locals
+  still inferred. An explicit `Any` or `object` is a deliberate choice and should be accepted.
+- **Where strict applies.** It should cover the user's own modules and leave imported packages
+  permissive. Otherwise one unannotated dependency, or the standard library, makes the mode unusable.
+- **Same results.** The mode decides only whether code is accepted. A program that compiles in both modes
+  must behave the same in both, so they share one typed IR and one set of tests.
+
+Permissive mode should report which functions stay boxed and why, so that users know where an annotation
+would help. Both modes need the boxed tier: strict code still meets `Any` and permissive packages.
 
 ### 5.2 Rules for all backends
 
@@ -278,11 +295,13 @@ Mach-O, DWARF lines, and zrust's in-memory linker as an example of running ZJIT 
 
 1. **Annotations, typed IR and LLVM AOT** for functions on `int`, `float`, `bool` and `Optional` of them,
    in both spellings, with real bigints behind the slow paths and checked entries. Done when a set of
-   fixtures matches CPython, overflow included, and a wrong argument raises `TypeError`.
+   fixtures matches CPython, overflow included, and a wrong argument raises `TypeError`. Until the boxed
+   tier exists, only strict mode works.
 2. **Annotated objects.** Repeat the experiment with `str`, `list[int]`, `dict[str, int]` and annotated
    classes, with reference counts and element checks. The measurement that matters is how much of the
    16x survives. This is now the largest open risk of the project. Measure the same code without
-   annotations too, against CPython 3.15 with its JIT, to inform question 4.
+   annotations too, against CPython 3.15 with its JIT: permissive mode must at least not be slower than
+   CPython to be worth using.
 3. **ZJIT emitter** for `-O0` and `zpython run`, tested against the LLVM one on the same fixtures. Raise
    gaps 1, 2 and 4 in zjit first.
 4. **Decide on LLJIT** with numbers from step 2 on long-running programs.
@@ -293,6 +312,5 @@ Mach-O, DWARF lines, and zrust's in-memory linker as an example of running ZJIT 
    works?
 2. Can zjit take the changes for gaps 1, 2 and 4, or should zpython treat it as fixed?
 3. Is a run-time dependency on libLLVM ever acceptable? If not, LLJIT is out and ZJIT is the only JIT.
-4. Types come from annotations (decided). What happens to code **without** them: compiled to slower boxed
-   code, as this document assumes, or refused with an error? Refusing is much less work, but most
-   third-party packages and much of the standard library would not compile.
+4. Which mode for code without annotations is the default, and is strict limited to the user's own
+   modules? Both modes are decided; section 5.1 suggests permissive by default and a limited strict.
