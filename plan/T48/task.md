@@ -14,14 +14,15 @@ Phase: 7, Hardening and release. Depends on: [T41](../T41/task.md), [T44](../T44
 
 ## Work
 
-- A user guide: install, build, run, memory modes, types and limits.
+- A user guide: install, build, run, memory modes, types, permissive and strict mode, and limits.
 - Every known difference from CPython in one list, each with a test.
 - Release builds for macOS arm64 and Linux x86-64 and arm64, with checksums and license notices.
-- Ask the owner about the name and the use of the Python trademark before anything is published.
+- The release includes the JIT with at least the zjit tier. If the LLVM tier is not finished, the guide says so.
+- Get the owner's decision on the name before anything is published: "Python" is a trademark of the Python Software Foundation.
 
 ## Done when
 
 - A person who follows the guide on a clean machine builds and runs a program in both modes.
-- The owner has approved the release.
+- The owner has decided the name and approved the release.
 
 Check: the guide is followed on clean machines for both systems.

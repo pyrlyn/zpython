@@ -1,6 +1,6 @@
 ---
 status: todo
-priority: P1
+priority: P2
 complexity: 4
 readiness: 0%
 agent:

@@ -15,7 +15,7 @@ Phase: 3, Memory modes. Depends on: [T22](../T22/task.md), [T23](../T23/task.md)
 ## Work
 
 - Write down the order Python requires: weak reference callbacks, finalizers, a check for objects that came back to life, then destruction.
-- Propose to zgc a hook between finding garbage and freeing it. Make the change in pyrlyn/zgc after the owner agrees, and pin the result.
+- Propose to zgc a hook between finding garbage and freeing it. Once the owner says yes, make it as a separate pull request in pyrlyn/zgc, and pin the result.
 - `weakref` in full, `__del__`, and the `gc` module: `collect`, `enable`, `disable`, `callbacks`, `get_objects`, `freeze`.
 - Collect on allocation thresholds, and at exit as CPython does.
 

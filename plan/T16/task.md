@@ -14,7 +14,7 @@ Phase: 2, A running language. Depends on: [T13](../T13/task.md).
 
 ## Work
 
-- `list`, `tuple`, `dict` (compact and ordered), `set`, `frozenset`, `range` and `slice`, with their iterators.
+- `list`, `tuple`, `dict` (compact and ordered), `set`, `frozenset`, `frozendict`, `range` and `slice`, with their iterators.
 - The iteration protocol with a fast path for built-in iterators that creates no `StopIteration`.
 - Errors for changes during iteration; safety when a comparison or hash method changes the container.
 - A stable sort with the guarantees of CPython's.

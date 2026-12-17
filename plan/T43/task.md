@@ -16,7 +16,8 @@ Phase: 6, Standard library and threads. Depends on: [T40](../T40/task.md).
 
 - Prototype a bridge: load CPython in the process, import the extension there and pass values through proxies.
 - Measure the cost of a call, of passing an array and of holding objects on both sides, including cycles across the border.
-- Compare it with implementing the C API and with HPy.
+- Build a small extension for `abi3t`, the stable ABI of Python 3.15 that makes `PyObject` opaque, and test whether zpython can implement it on its own objects. Check which major packages ship `abi3t` builds.
+- Compare both with implementing the full C API and with HPy.
 - Write `docs/extensions.md` with a recommendation for the owner.
 
 ## Done when

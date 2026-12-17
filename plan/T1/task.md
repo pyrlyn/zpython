@@ -14,7 +14,7 @@ Phase: 0, Foundations. Depends on: none.
 
 ## Work
 
-- `mise.toml` pins Zig, LLVM and CPython to the versions in PLAN.md §12; `build.zig` and `build.zig.zon`.
+- `mise.toml` pins Zig, LLVM and CPython to the versions in PLAN.md §2 (Zig 0.17.1, LLVM 22.1.8, CPython 3.15); `build.zig` and `build.zig.zon`.
 - A `zpython` executable with `version` and `help`, and the directory layout of PLAN.md §10.
 - `mise run build`, `test`, `fmt` and `ci`. GitHub Actions runs `mise run ci` on macOS arm64 and Linux x86-64.
 - `AGENTS.md` with the repository rules and `toolchain.md` with the pinned tools.

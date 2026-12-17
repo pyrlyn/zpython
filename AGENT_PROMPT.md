@@ -46,9 +46,11 @@ If every remaining task waits for a pull request that is not merged, stop and te
 - **Refuse, never approximate.** An unsupported construct is an error that names it and its position. Never leave a silent stub or generate code that may be wrong.
 - **Integers are exact.** They never wrap, in any mode or tier.
 - **Lifetimes are visible.** A local lives until it is rebound, deleted or the function returns. Release earlier only when destruction cannot run user code.
-- **`zpython run` must work without LLVM** until a function is hot.
+- **`zpython run` must work without LLVM** until a function is hot. Programs from `zpython build` never need libLLVM.
+- **Code without annotations compiles** to generic code. Only `--strict` refuses it, and only in the user's own modules.
 - **No machine code is patched**, and no memory is writable and executable at once.
-- Do not copy or fork zjit or zgc. If something is missing there, describe it in `docs/zjit.md` or `docs/zgc.md` and ask the owner before you change the other repository.
+- Do not copy or fork zjit or zgc. If something is missing there, describe it in `docs/zjit.md` or `docs/zgc.md` and ask the owner. Each change is a separate pull request in that repository, started only after the owner says yes to that change.
+- Share no code with zgo at the start. T3 decides whether to propose a common LLVM package.
 
 ### Rules for the code
 

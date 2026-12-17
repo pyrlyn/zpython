@@ -10,7 +10,7 @@ agent:
 
 Programs use threads today, and zgc supports only one thread that changes objects.
 
-Phase: 6, Standard library and threads. Depends on: [T35](../T35/task.md), [T39](../T39/task.md).
+Phase: 6, Standard library and threads. Depends on: [T33](../T33/task.md), [T39](../T39/task.md).
 
 ## Work
 
@@ -22,7 +22,7 @@ Phase: 6, Standard library and threads. Depends on: [T35](../T35/task.md), [T39]
 ## Done when
 
 - The CPython tests for `threading` and `queue` pass, or each failure is listed with a reason.
-- A stress test with threads, collections and tier changes runs for an hour without a failure.
+- A stress test with threads, collections and functions being compiled and released runs for an hour without a failure.
 - The cost for a program with one thread is recorded.
 
 Check: `mise run test-stdlib -- threads`, and the stress run.

@@ -7,8 +7,9 @@ Status: research, December 2026. Two things are decided by the owner:
   generator [zrust](https://github.com/pyrlyn/zrust) uses.
 - **Two memory modes:** GC through [zgc](https://github.com/pyrlyn/zgc), or ARC.
 
-Everything else is a recommendation, marked **Recommendation**. Choices that
-belong to the owner are in [§11 Open questions](#11-open-questions). The plan
+Everything else is a recommendation, marked **Recommendation**. The owner has
+since decided many of these points: [PLAN.md §2](PLAN.md#2-decisions) is the
+current list, and it wins where this document says something else. The plan
 built on this research is [PLAN.md](PLAN.md).
 
 Two names need care. `zjit` here is pyrlyn/zjit, not Ruby's ZJIT. `zgc` is
@@ -352,8 +353,8 @@ Sources, in decreasing trust:
    cap, beyond which the function is compiled once in the generic tier.
 
 Anything unknown is `object` (generic tier). Optional strict mode
-(`--strict`) turns every fallback into an error, giving Codon-like
-guarantees for those who want them.
+(`--strict`) refuses code without annotations in the user's own modules; the
+standard library and installed packages stay permissive.
 
 ### 5.4 Dynamic features policy
 
@@ -403,7 +404,8 @@ cycle collector and an LLVM C API emitter in Zig. zpython's backend after
 the frontend is the same problem with a different object model. **Recommendation:**
 factor the shared parts (MIR, RC passes, cycle collector, LLVM emitter,
 driver) into a common Zig package once zgo's M-stages stabilise, rather than
-copying.
+copying. *Decided since:* no shared code at the start; task T3 checks whether a
+shared LLVM package makes sense.
 
 ### 6.2 Build-time execution
 
@@ -642,16 +644,21 @@ Options, from cheapest to most compatible:
 | Emulate the C API on zpython objects (cpyext-like) | very high | most extensions | slow (PyPy experience) |
 | Make objects ABI-compatible with CPython | extreme; freezes zpython's layout to CPython's | best | good |
 | HPy | low | only HPy-ported extensions | good |
+| Implement only `abi3t`, the stable ABI of Python 3.15 ([PEP 803](https://peps.python.org/pep-0803/)) | not measured | only extensions built for it | not measured; `PyObject` is opaque, so a different object layout may work without proxies |
 
 **Recommendation:** no extensions until the core is solid, then a CPython
 bridge (Codon's `from python import` model, but transparent: `import numpy`
 resolves to the bridge when no zpython implementation exists). Native
 NumPy-subset support (Codon v0.18 did this, Pythran did it first) is a
-separate, later optimisation.
+separate, later optimisation. The owner chose Python 3.15 partly for `abi3t`;
+task T43 compares it with the bridge.
 
 ---
 
 ## 9. Testing and measuring
+
+First measurements, with their limits, are in
+[spikes/README.md](spikes/README.md).
 
 - **Differential testing against CPython:** every test program runs under
   the pinned CPython and zpython; stdout, stderr, exit code and raised
@@ -676,7 +683,7 @@ separate, later optimisation.
 | Inference blow-up on large programs | slow compiles | per-function caps, fall back to generic tier |
 | C extensions dominate real workloads | users cannot adopt | CPython bridge milestone; target CLI tools / services first |
 | Generic tier is no faster than CPython | "why bother" | the generic tier is a correctness net; speed comes from the typed tier and RC elision |
-| Python versions keep moving (grammar, `typing`) | maintenance | pin one version per release; frontend uses host `ast` |
+| Python versions keep moving (grammar, `typing`) | maintenance | pin one version per release; compare the Zig parser with CPython's `ast` |
 | Overlap with zgo backend causes coupling | slows both | share only after zgo's MIR stabilises; versioned shared package |
 | Two code generators and two memory modes | four configurations to keep correct | one MIR, one runtime; run every test in all four |
 | LLVM makes the JIT slow and large, as in Unladen Swallow | JIT mode loses to CPython on short programs | zjit baseline first; load LLVM only when a function is hot |
@@ -689,9 +696,9 @@ separate, later optimisation.
 
 These are the owner's to decide.
 
-[PLAN.md](PLAN.md) lists each question with the default it assumes until the
-owner decides. Settled since the first version of this document: the project
-has both an AOT and a JIT mode, and both a GC and an ARC memory mode.
+[PLAN.md §12](PLAN.md#12-open-questions) lists the questions that remain, each
+with the default it assumes. [PLAN.md §2](PLAN.md#2-decisions) lists what is
+decided.
 
 ---
 

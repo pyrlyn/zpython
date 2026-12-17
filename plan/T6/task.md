@@ -12,6 +12,8 @@ The shape of a Python value reaches every part of the compiler and cannot change
 
 Phase: 0, Foundations. Depends on: [T5](../T5/task.md).
 
+[`spikes/value-cost`](../../spikes/README.md) already measured an integer loop and the cost of counts, by hand and on one machine. It did not measure floats, lists, attributes or NaN-boxing.
+
 ## Work
 
 - Write four workloads by hand in Zig: an integer loop, a float loop, list building and sorting, and attribute access on small objects.

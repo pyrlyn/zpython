@@ -10,7 +10,7 @@ agent:
 
 People cannot adopt a compiler whose crashes and slow spots they cannot read.
 
-Phase: 7, Hardening and release. Depends on: [T32](../T32/task.md), [T35](../T35/task.md).
+Phase: 7, Hardening and release. Depends on: [T32](../T32/task.md), [T33](../T33/task.md).
 
 ## Work
 

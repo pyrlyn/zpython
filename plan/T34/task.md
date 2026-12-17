@@ -1,6 +1,6 @@
 ---
 status: todo
-priority: P1
+priority: P2
 complexity: 5
 readiness: 0%
 agent:
@@ -8,9 +8,9 @@ agent:
 
 # T34. The optimising tier through LLVM
 
-This completes the JIT: zjit for start-up, LLVM for hot code.
+This completes the JIT: zjit for start-up, LLVM for hot code. It comes last, and the first release does not wait for it.
 
-Phase: 5, JIT tiers. Depends on: [T30](../T30/task.md), [T33](../T33/task.md).
+Phase: 5, JIT tiers. Depends on: [T30](../T30/task.md), [T33](../T33/task.md), [T40](../T40/task.md).
 
 ## Work
 
@@ -24,6 +24,7 @@ Phase: 5, JIT tiers. Depends on: [T30](../T30/task.md), [T33](../T33/task.md).
 
 - A test mode that makes every guard fail once gives the same output on the full test suite.
 - The main thread never waits for LLVM, shown by a trace.
+- The stress test of T40 passes with both tiers.
 - Peak memory and the time to the first output are recorded beside CPython and baseline alone.
 
 Check: `mise run test` with `--jit=optimize` and with forced guard failures.

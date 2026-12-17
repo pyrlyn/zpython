@@ -8,12 +8,16 @@ A compiler from Python to native code, written in Zig. Planning stage: there is 
 | `zpython run` | Compiles while the program runs: [zjit](https://github.com/pyrlyn/zjit) first, LLVM for hot code |
 | `--memory=gc` | Counts references and collects cycles through [zgc](https://github.com/pyrlyn/zgc) (default) |
 | `--memory=arc` | Counts references only; cycles leak and can be reported |
+| `--strict` | Refuses code without annotations in your own modules; by default it compiles to slower generic code |
+
+The target language is Python 3.15. Annotated code gets typed machine code. Built programs need neither Python nor LLVM to run.
 
 ## Documents
 
 - [RESEARCH.md](RESEARCH.md): prior art, why Python is hard to compile, and the reasons for this design.
 - [PLAN.md](PLAN.md): architecture, decisions, open questions, phases and the list of tasks.
 - [plan/](plan/): one folder for each task.
+- [spikes/](spikes/README.md): experiments and first measurements.
 - [AGENT_PROMPT.md](AGENT_PROMPT.md): instructions for a coding agent that works through the plan.
 
 Sibling projects: [zgo](https://github.com/pyrlyn/zgo), [zrust](https://github.com/pyrlyn/zrust), [zjar](https://github.com/pyrlyn/zjar).

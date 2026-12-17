@@ -14,7 +14,7 @@ Phase: 2, A running language. Depends on: [T22](../T22/task.md), [T23](../T23/ta
 
 ## Work
 
-- `match` with every pattern kind, the walrus operator, starred assignment, `global` at module level, type aliases and template strings of the pinned version.
+- `match` with every pattern kind, the walrus operator, starred assignment, `global` at module level, type aliases, template strings, and the syntax new in Python 3.15: explicit lazy imports (the loading itself is in T25) and unpacking in comprehensions.
 - Warnings that the compiler gives, and `__debug__`.
 - A list of every AST node with a test for each.
 

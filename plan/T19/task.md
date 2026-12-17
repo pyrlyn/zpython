@@ -8,9 +8,9 @@ agent:
 
 # T19. JIT mode: MIR to zjit in memory
 
-This delivers `zpython run`, the second mode, with its baseline tier.
+This delivers `zpython run`, the second mode, with its baseline tier. AOT mode comes first, so its results are there to compare with.
 
-Phase: 2, A running language. Depends on: [T4](../T4/task.md), [T17](../T17/task.md).
+Phase: 2, A running language. Depends on: [T4](../T4/task.md), [T18](../T18/task.md).
 
 ## Work
 

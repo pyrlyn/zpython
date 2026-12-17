@@ -7,7 +7,7 @@ zpython compiles Python to native code. It has two compilation modes and two mem
 | **`zpython build`**: ahead of time, through LLVM | standalone executable, cycles collected | standalone executable, cycles leak and can be reported |
 | **`zpython run`**: JIT, zjit first and LLVM for hot code | runs in place, cycles collected | runs in place, cycles leak and can be reported |
 
-The reasons behind this design, with sources, are in [RESEARCH.md](RESEARCH.md). Instructions for a coding agent are in [AGENT_PROMPT.md](AGENT_PROMPT.md). Each task has its own file in [`plan/`](plan/).
+The reasons behind this design, with sources, are in [RESEARCH.md](RESEARCH.md). First measurements are in [`spikes/`](spikes/README.md), and a comparison of the code generators is in [pull request 4](https://github.com/pyrlyn/zpython/pull/4). Instructions for a coding agent are in [AGENT_PROMPT.md](AGENT_PROMPT.md). Each task has its own file in [`plan/`](plan/).
 
 **Status:** planning. No code yet.
 
@@ -34,30 +34,42 @@ The reasons behind this design, with sources, are in [RESEARCH.md](RESEARCH.md).
 
 ## 1. Goals
 
-- **Real Python.** Run unmodified source of one pinned Python version. Typed code gets faster; untyped code still works.
+- **Real Python.** Run unmodified source of Python 3.15. Typed code gets faster; untyped code still works.
 - **Same output everywhere.** All four configurations agree with each other and with CPython, apart from a short list of documented differences.
 - **Fast where types are known.** Unboxed numbers, direct attribute access and few reference counts.
 - **Fast start.** `zpython run` must not wait for LLVM. An AOT program starts like any native program.
 - **Exact integers.** Overflow moves to big integers and never wraps.
+- **AOT programs stand alone.** They need neither Python nor libLLVM on the user's machine.
 
 Not goals before the first release: Windows, running C extensions, removing the global runtime lock, GPU code, and a new dialect of Python.
 
 ## 2. Decisions
 
-"Owner" marks a decision that is made. "Default" marks an assumption of this plan that the owner can still change; see [§12](#12-open-questions).
+"Owner" marks a decision that is made, as of 2026-12-17. "Default" marks an assumption of this plan that the owner can still change; see [§12](#12-open-questions).
 
 | # | Decision | By |
 |---|---|---|
 | D1 | Two compilation modes: AOT through LLVM, and a JIT through LLVM IR plus zjit. | Owner |
 | D2 | Two memory modes: GC through zgc, or ARC. | Owner |
 | D3 | All project files are in English. | Owner |
-| D4 | zjit is the JIT's first tier and LLVM its second. Both are fed from MIR; LLVM IR is not translated to zjit. | Default |
-| D5 | The frontend is written in Zig. CPython is used only to test. | Default |
-| D6 | Full Python with a generic path, not a static subset. | Default |
-| D7 | Exceptions are error results, not stack unwinding. | Default |
+| D4 | In the JIT, zjit compiles everything fast and LLVM recompiles hot code. Both are fed from one shared IR (MIR); LLVM IR is not translated to zjit. | Owner |
+| D5 | The parser and the rest of the frontend are written in Zig, because the JIT and `eval` need them at run time. CPython, with its `ast`, is used only to test. | Owner |
+| D6 | Full Python with a generic path, not a static subset. | Owner, follows from D14 |
+| D7 | Exceptions are error results, not stack unwinding. | Owner |
 | D8 | Optimised code leaves through ordinary exit blocks, not LLVM stack maps. | Default, tested by T7 |
 | D9 | A small int is tagged in the low bit of a 64-bit word. | Default, tested by T6 |
 | D10 | One global runtime lock at first. | Default |
+| D11 | GC mode uses zgc's `perceus`: reference counting plus cycle collection. | Owner |
+| D12 | The language version is Python 3.15. Later support for C extensions aims at its `abi3t` stable ABI. | Owner |
+| D13 | Types come from annotations, including the `typing` module, and annotated code gets typed code generation. | Owner |
+| D14 | Code without annotations has two modes. Permissive, the default, compiles it to generic code. Strict, chosen with a flag, refuses it, and applies only to the user's own modules. | Owner |
+| D15 | Order of work: AOT first, then the zjit tier, the LLVM tier last. The first release includes the JIT with at least the zjit tier. | Owner |
+| D16 | libLLVM is needed at run time only in JIT mode. Programs built ahead of time do not depend on it. | Owner |
+| D17 | Improvements to zjit and zgc are separate pull requests in those repositories, each started only after the owner says yes to it. | Owner |
+| D18 | No code is shared with zgo at the start. T3 checks whether a shared LLVM package makes sense. | Owner |
+| D19 | Integers are exact: overflow moves to big integers and never wraps. | Owner |
+| D20 | Tool versions: Zig 0.17.1 and LLVM 22.1.8, the same as zrust and zgo. | Owner |
+| D21 | The name is decided before the first release, because "Python" is a trademark of the Python Software Foundation. | Owner |
 
 ## 3. Architecture
 
@@ -103,7 +115,7 @@ A reference interpreter for tests runs MIR directly, so a wrong pass and a wrong
 
 In generic code a value is one 64-bit word. The low bit marks an integer of 63 bits; otherwise the word is a pointer to an object. Larger integers and floats are objects. In typed code an `int` is an `i64` with an overflow check, and a `float` is a double.
 
-Low-bit tagging is the default because integers are more common than floats in generic code, and typed code keeps floats unboxed anyway. T6 tests this against NaN-boxing.
+Low-bit tagging is the default because integers are more common than floats in generic code, and typed code keeps floats unboxed anyway. T6 tests this against NaN-boxing. In two hand-written integer kernels, tagged and overflow-checked code ran 15 to 48 times faster than CPython 3.14 ([`spikes/`](spikes/README.md)). That is an upper bound for small kernels, not a forecast.
 
 ### 5.2 Objects
 
@@ -113,11 +125,26 @@ Classes and module dictionaries carry versions. Code that assumed something abou
 
 ### 5.3 Exceptions
 
-A generic function returns the word 0 when it raises; a typed function returns its value and a flag. The exception itself is in the thread state. Tracebacks are built from static tables of positions and do not keep frames alive, which also avoids a common source of cycles.
+A generic function returns the word 0 when it raises; a typed function returns its value and a flag. The exception itself is in the thread state. Tracebacks are built from static tables of positions and do not keep frames alive, which also avoids a common source of cycles. In a C++ spike, a raise caught one frame up took 5 ns with error results and 7.9 µs with unwinding.
 
 ### 5.4 Lifetimes
 
 A local variable lives until it is rebound, deleted or the function returns, as in CPython. The compiler may release a value earlier only when its destruction cannot run user code. This is stricter than zkotlin, which releases at the last use.
+
+### 5.5 Types and annotations
+
+The compiler takes types from annotations. `list[int]` and `List[int]`, or `int | None` and `Optional[int]`, mean the same. It reads them from the syntax tree and does not run them. Annotated code gets typed code generation, in AOT mode and in the JIT's LLVM tier. The types of local variables are inferred.
+
+| Mode | Code without annotations | Applies to |
+|---|---|---|
+| permissive (default) | compiled to generic code: correct, with no promise of speed | everything |
+| strict (`--strict`) | refused, with an error that names the place and the missing annotation | the user's own modules; the standard library and installed packages stay permissive |
+
+The mode decides only what is accepted. A program that compiles in both behaves the same in both. Permissive mode can list the functions that stayed generic and why.
+
+Annotations alone do not carry most programs: only 3.9% of the functions in CPython 3.14's library are fully annotated. Inference (T29) and, in the JIT, observed types (T33) do the rest.
+
+Annotations are checked, and CPython does not check them. With the default of [§12](#12-open-questions), a wrong annotation is a `TypeError` where a value enters typed code. T29 documents the rule and the switch that turns it off. [Pull request 4](https://github.com/pyrlyn/zpython/pull/4) describes how each kind of annotation can be compiled.
 
 ## 6. JIT mode
 
@@ -128,7 +155,7 @@ A local variable lives until it is rebound, deleted or the function returns, as 
 | 1, baseline | zjit | first call | start at once, record types |
 | 2, optimised | LLVM through ORC | hot function or loop, in the background | unboxed values, inlining |
 
-There is no interpreter in the product. `--jit=baseline` never loads LLVM.
+There is no interpreter in the product. The zjit tier comes first and is complete on its own: the first release may ship with it alone. libLLVM is loaded only when a function reaches tier 2, and `--jit=baseline` never loads it.
 
 zjit has its own IR and does not read LLVM IR. Each tier has its own lowering from MIR, as in zrust. The baseline lowering is mostly calls into the runtime plus short fast paths, so it stays small.
 
@@ -148,7 +175,7 @@ Each attribute, call and global site owns a data record that the code reads. Not
 
 ### 6.4 What zjit lacks
 
-Seen in zjit at commit `6ace677`: no arithmetic that reports overflow, no atomic operations, no deoptimisation, code memory that is either not thread-safe (`JitPool`) or at least 16 KiB for each function (`JitRuntime`), and an engine that frees old code only when it is destroyed. T4 confirms the list and proposes what to fix in zjit. zpython does not fork it.
+Seen in zjit at commit `6ace677`: no arithmetic that reports overflow, no atomic operations, no deoptimisation, code memory that is either not thread-safe (`JitPool`) or at least 16 KiB for each function (`JitRuntime`), and an engine that frees old code only when it is destroyed. T4 confirms the list and proposes what to fix in zjit, starting with overflow checks. Each change is a separate pull request in zjit, made only after the owner says yes (D17). zpython does not fork it.
 
 ## 7. AOT mode
 
@@ -160,7 +187,7 @@ Seen in zjit at commit `6ace677`: no arithmetic that reports overflow, no atomic
 
 There is no compiler in the executable, so `eval`, `exec` and `compile` raise an error that names the call. Modules imported by a computed name must be added with `--include`. CPython's `dataclasses` and `namedtuple` use `exec` and `eval` themselves, so T37 supplies versions that do not.
 
-Annotations are checked, and CPython does not check them. A wrong annotation is therefore a `TypeError` in typed code. T29 documents the rule and the switch that turns it off.
+The executable does not depend on libLLVM, Python or Zig. LLVM runs only on the machine that builds it.
 
 ## 8. Memory modes
 
@@ -178,7 +205,7 @@ Points to know:
 
 - **zgc has no tracing collector in the classic sense.** All of its collectors are reference counting with cycle detection. This matches Python, whose programs expect objects to die at once.
 - **`epoch` is not offered at first.** It counts on a background thread, so `__del__` would run late and files would close late.
-- **zgc has no hook for finalizers.** Python runs `__del__` and weak reference callbacks before it destroys a cycle, and objects may come back to life. T26 proposes the change to zgc.
+- **zgc has no hook for finalizers.** Python runs `__del__` and weak reference callbacks before it destroys a cycle, and objects may come back to life. T26 proposes the change to zgc, as a separate pull request there once the owner says yes (D17).
 - **zgc supports one thread that changes objects.** This is why D10 keeps a global lock.
 - **ARC mode must not leak by itself.** Classes refer to themselves, so they are immortal, and tracebacks do not hold frames.
 
@@ -209,6 +236,7 @@ lib/               Python library from CPython, plus overlays
 test/run/          programs compared with CPython
 test/              other tests and fuzzing
 docs/              mir.md, abi.md, memory.md, zjit.md, zgc.md, spikes/
+spikes/            experiments behind the numbers, not product code
 plan/              one folder for each task
 ```
 
@@ -227,21 +255,18 @@ plan/              one folder for each task
 
 ## 12. Open questions
 
-For the owner. Work goes on with the default until there is an answer; tasks that cannot start without one say so.
+For the owner. Work goes on with the default until there is an answer; tasks that cannot start without one say so. Earlier questions that are answered moved to [§2](#2-decisions).
 
-1. **The meaning of "LLVM IR plus zjit".** Default: zjit for the first tier and LLVM for the second, both from MIR (D4). The other reading, LLVM IR translated into zjit, would make every function pay for LLVM and needs a new translator.
-2. **The meaning of "GC".** Default: zgc's `perceus`, which counts references and collects cycles. A tracing collector without counting would be a new collector in zgc, and objects would no longer die at once.
-3. **Parser in Zig** (default), or CPython's `ast`, as the first version of the research recommended? CPython would then be needed wherever `zpython run` is used.
-4. **Python version.** Default: 3.14. The current release is 3.15, which adds explicit lazy imports, `frozendict` and unpacking in comprehensions.
-5. **Tool versions.** Default: Zig 0.17.1 and LLVM 22.1.8, the same as zrust and zgo.
-6. **What comes first after the language works:** libraries for tools and services, or speed for numeric code? Default: both phases in parallel, as the dependencies allow.
-7. **Shared code with zgo and zrust.** Default: independent code at first. T3 checks whether the LLVM binding can become a shared package.
-8. **Changes to zjit and zgc.** Default: proposed as issues first, then made after the owner agrees.
-9. **The name.** "zpython" contains a trademark of the Python Software Foundation. Decide before the first release (T48).
+1. **A wrong annotation.** CPython ignores it. Default: a `TypeError` where the value enters typed code, as mypyc does. The alternative, proposed in [pull request 3](https://github.com/pyrlyn/zpython/pull/3), is to run the generic version of the function instead, which keeps such programs working but hides the mistake.
+2. **Details of strict mode.** Default: the flag is `--strict`; it requires annotated parameters and results on every function, infers local variables, and accepts an explicit `Any` or `object`. "Own modules" are those under the directory of the program's entry file, without the standard library and installed packages.
+3. **What comes first after the language works:** libraries for tools and services, or speed for numeric code? Default: both phases in parallel, as the dependencies allow.
+4. **The name itself.** D21 sets when it is decided, not what it is (T48).
 
 ## 13. Milestones
 
 Phases describe what becomes possible. Dependencies, not phase numbers, decide the order of work.
+
+The modes arrive in the order of D15: AOT (T18), the zjit tier (T19, T33), then the LLVM tier (T34, T35). The first release (T48) does not wait for T34 and T35.
 
 | Phase | Tasks | Reached when |
 |---|---|---|
@@ -250,7 +275,7 @@ Phases describe what becomes possible. Dependencies, not phase numbers, decide t
 | 2. A running language | T13–T25 | the complete language runs in all four configurations |
 | 3. Memory modes | T26–T28 | both memory modes are correct and cheap |
 | 4. Types and AOT speed | T29–T32 | typed programs run much faster than CPython in AOT mode |
-| 5. JIT tiers | T33–T36 | hot programs reach the same speed in JIT mode |
+| 5. JIT tiers | T33–T36 | the zjit tier is fast and complete; with T34 and T35, hot programs reach AOT speed |
 | 6. Standard library and threads | T37–T43 | real scripts and services run |
 | 7. Hardening and release | T44–T48 | the first release |
 
@@ -292,7 +317,7 @@ Each task file holds the reason, the work, the conditions for done and the check
 | [T16](plan/T16/task.md) Containers and iteration | P0 | 3 | T13 |
 | [T17](plan/T17/task.md) Lower Python to generic MIR | P0 | 4 | T9, T12, T14, T15, T16 |
 | [T18](plan/T18/task.md) AOT mode: MIR to LLVM to an executable | P0 | 4 | T3, T17 |
-| [T19](plan/T19/task.md) JIT mode: MIR to zjit in memory | P0 | 4 | T4, T17 |
+| [T19](plan/T19/task.md) JIT mode: MIR to zjit in memory | P0 | 4 | T4, T18 |
 | [T20](plan/T20/task.md) Exceptions, `try`, `with` and tracebacks | P0 | 3 | T18, T19 |
 | [T21](plan/T21/task.md) Functions, closures and calls | P0 | 3 | T18, T19 |
 | [T22](plan/T22/task.md) Classes and metaclasses | P0 | 4 | T20, T21 |
@@ -322,8 +347,8 @@ Each task file holds the reason, the work, the conditions for done and the check
 | Task | Priority | Complexity | Depends on |
 |---|---|---|---|
 | [T33](plan/T33/task.md) Inline caches and type feedback | P1 | 3 | T24, T25 |
-| [T34](plan/T34/task.md) The optimising tier through LLVM | P1 | 5 | T30, T33 |
-| [T35](plan/T35/task.md) Enter optimised loops and drop stale code | P1 | 4 | T34 |
+| [T34](plan/T34/task.md) The optimising tier through LLVM | P2 | 5 | T30, T33, T40 |
+| [T35](plan/T35/task.md) Enter optimised loops and drop stale code | P2 | 4 | T34 |
 | [T36](plan/T36/task.md) `eval`, `exec` and `compile` | P2 | 3 | T33, T37 |
 
 ### Phase 6: Standard library and threads
@@ -333,7 +358,7 @@ Each task file holds the reason, the work, the conditions for done and the check
 | [T37](plan/T37/task.md) Core modules and the pure Python library | P0 | 3 | T25 |
 | [T38](plan/T38/task.md) Text, data and time modules | P1 | 4 | T37 |
 | [T39](plan/T39/task.md) Operating system modules | P1 | 3 | T37 |
-| [T40](plan/T40/task.md) Threads | P1 | 4 | T35, T39 |
+| [T40](plan/T40/task.md) Threads | P1 | 4 | T33, T39 |
 | [T41](plan/T41/task.md) `asyncio` and TLS | P2 | 3 | T40 |
 | [T42](plan/T42/task.md) Run module top levels at build time | P3 | 4 | T36, T38 |
 | [T43](plan/T43/task.md) Decide how to support C extensions | P3 | 4 | T40 |
@@ -343,7 +368,7 @@ Each task file holds the reason, the work, the conditions for done and the check
 | Task | Priority | Complexity | Depends on |
 |---|---|---|---|
 | [T44](plan/T44/task.md) Compatibility score from CPython's test suite | P1 | 3 | T37 |
-| [T45](plan/T45/task.md) Differential fuzzing | P1 | 3 | T35 |
+| [T45](plan/T45/task.md) Differential fuzzing | P1 | 3 | T33 |
 | [T46](plan/T46/task.md) Benchmarks | P1 | 3 | T32, T40 |
-| [T47](plan/T47/task.md) Debugging and profiling | P2 | 3 | T32, T35 |
+| [T47](plan/T47/task.md) Debugging and profiling | P2 | 3 | T32, T33 |
 | [T48](plan/T48/task.md) Documentation and the first release | P2 | 3 | T41, T44, T45, T46, T47 |
