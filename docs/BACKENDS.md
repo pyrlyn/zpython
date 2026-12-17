@@ -1,6 +1,8 @@
 # Code generation backends: LLVM AOT, LLVM JIT and ZJIT
 
-Status: research, 2026-12-17. Nothing here is decided. It covers how zpython should turn typed and
+Status: research, 2026-12-17. One point is decided by the owner: **types come from annotations, including
+those written with the `typing` module, and annotated code gets typed code generation**
+([section 5.1](#51-types-come-from-annotations)). The rest is a recommendation. The document covers how zpython should turn typed and
 untyped Python into machine code. Language scope, object model and standard library are the subject of
 the general research in [pull request 1](https://github.com/pyrlyn/zpython/pull/1).
 
@@ -17,7 +19,8 @@ the general research in [pull request 1](https://github.com/pyrlyn/zpython/pull/
    top tier for long-running programs whose types are known only at run time.
 4. **Type knowledge matters more than the backend.** Python compiled by LLVM to plain C API calls ran at
    0.8 times the speed of CPython 3.14. The same kernels with known types ran 16 to 18 times faster than
-   CPython on LLVM, and 9 to 15 times faster on optimized ZJIT.
+   CPython on LLVM, and 9 to 15 times faster on optimized ZJIT. Annotations are where zpython gets that
+   knowledge.
 5. **Keep exact Python integers.** A tagged `int` costs about 9% over a wrapping `i64` on LLVM. There is
    no reason to give up `2**70`.
 
@@ -164,7 +167,7 @@ zpython has none, which shapes the next section.
 
 ```
 Python source
-   │  frontend: types from annotations (checked), inference, build-time facts
+   │  frontend: types from annotations and `typing`, checked; inference for locals
    ▼
 typed IR ──── explicit: int model, reference counts, error checks, slow paths
    │
@@ -173,6 +176,55 @@ typed IR ──── explicit: int model, reference counts, error checks, slow 
    │              └── executable memory ─── zpython run          (M2)
    └── LLVM emitter ── LLJIT ────────────── top tier             (later, if measured to pay)
 ```
+
+### 5.1 Types come from annotations
+
+Owner's decision, 2026-12-17: the compiler takes types from annotations, and code that uses them is
+compiled to typed machine code. Both spellings count: built-in forms (`int`, `list[int]`, `int | None`)
+and the `typing` module (`List[int]`, `Optional[int]`). CPython treats the last pair as equal, and so
+should the compiler.
+
+The frontend reads annotations from the syntax tree and resolves names through imports without running
+them. Evaluating them with `typing.get_type_hints` is not enough: it fails on names imported under
+`if TYPE_CHECKING:`, and CPython does not record annotations of local variables.
+
+| Annotation | Compiled as |
+|---|---|
+| `int` | tagged word; plain `i64` where the range is proven |
+| `float` | `f64` (see below) |
+| `bool`, `None` | one bit, nothing |
+| `str`, `bytes`, `list[T]`, `dict[K, V]`, a class | pointer of known type, with direct access to its fields and methods where the class allows it |
+| `tuple[A, B]` | separate values |
+| `Optional[T]`, `T \| None` | pointer that may be null, or a value with a flag |
+| `Union[A, B]` | boxed value with a type test before use |
+| `TypeVar`, `def f[T]` | one copy of the function per concrete type, up to a limit; boxed beyond it |
+| `Final`, `Literal` | constant where the value is known |
+| `NewType`, `Annotated[T, ...]`, `type X = ...` | same as the underlying type |
+| `Protocol`, `Callable` | boxed value with an indirect call at first |
+| `Any`, `object`, no annotation | boxed value |
+
+Locals inside an annotated function need no annotations of their own: their types follow from the
+parameters, literals and called functions. The spike's kernels already work this way.
+
+**Annotations must be checked, because CPython does not enforce them.** We confirmed these cases on
+CPython 3.14:
+
+- `f("no")` runs when `f` takes `n: int`. A typed function therefore has two entries: typed callers use a
+  direct one, and all others go through one that checks the arguments and raises `TypeError`. mypyc does
+  the same. A program with wrong annotations that happens to work in CPython will fail in zpython.
+- A `list[int]` can receive a `str` through an unannotated reference to the same list. Elements need a
+  check when they are read, unless the compiler proves that the list never leaves typed code.
+- `int` is accepted where `float` is annotated, and CPython keeps it an `int`. Converting to `f64` at the
+  entry is fast, but `print(x)` then shows `3.0` instead of `3`. We recommend converting and documenting
+  the difference.
+- `bool` is accepted where `int` is annotated. Converting it to an integer turns `True` into `1` when
+  printed.
+
+**Code without annotations** is compiled to boxed values: correct, but with no promise of speed. Whether
+it should be accepted at all is still open ([section 8](#8-open-questions-for-the-owner)). The compiler
+should report which functions stay boxed and why, so that users know where an annotation would help.
+
+### 5.2 Rules for all backends
 
 **Put Python semantics in the typed IR, not in a backend.** Overflow handling, reference counts and
 error checks must be lowered before the emitters. Then each emitter stays small, and the two can check
@@ -224,11 +276,13 @@ Mach-O, DWARF lines, and zrust's in-memory linker as an example of running ZJIT 
 
 ## 7. Suggested steps
 
-1. **Typed IR and LLVM AOT** for functions on `int`, `float` and `bool`, with real bigints behind the
-   slow paths. Done when a set of fixtures matches CPython, overflow included.
-2. **Objects in the spike.** Repeat the experiment with `str`, `list` and attributes, with reference
-   counts and a generic tier that has inline fast paths. The measurement that matters is whether untyped
-   code beats CPython 3.15 with its JIT. This is the largest open risk of the project.
+1. **Annotations, typed IR and LLVM AOT** for functions on `int`, `float`, `bool` and `Optional` of them,
+   in both spellings, with real bigints behind the slow paths and checked entries. Done when a set of
+   fixtures matches CPython, overflow included, and a wrong argument raises `TypeError`.
+2. **Annotated objects.** Repeat the experiment with `str`, `list[int]`, `dict[str, int]` and annotated
+   classes, with reference counts and element checks. The measurement that matters is how much of the
+   16x survives. This is now the largest open risk of the project. Measure the same code without
+   annotations too, against CPython 3.15 with its JIT, to inform question 4.
 3. **ZJIT emitter** for `-O0` and `zpython run`, tested against the LLVM one on the same fixtures. Raise
    gaps 1, 2 and 4 in zjit first.
 4. **Decide on LLJIT** with numbers from step 2 on long-running programs.
@@ -239,5 +293,6 @@ Mach-O, DWARF lines, and zrust's in-memory linker as an example of running ZJIT 
    works?
 2. Can zjit take the changes for gaps 1, 2 and 4, or should zpython treat it as fixed?
 3. Is a run-time dependency on libLLVM ever acceptable? If not, LLJIT is out and ZJIT is the only JIT.
-4. Is the generic tier required? Without it zpython is a static subset like Codon, and step 2 is not
-   needed.
+4. Types come from annotations (decided). What happens to code **without** them: compiled to slower boxed
+   code, as this document assumes, or refused with an error? Refusing is much less work, but most
+   third-party packages and much of the standard library would not compile.
