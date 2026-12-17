@@ -506,5 +506,6 @@ def compile_module(src, backend, model):
 
 
 if __name__ == "__main__":
-    out = compile_module(open(sys.argv[1]).read(), sys.argv[2], sys.argv[3])
+    # usage: emit.py llvm|zjit raw|checked|tagged|boxed < kernels.py
+    out = compile_module(sys.stdin.read(), sys.argv[1], sys.argv[2])
     print(out if isinstance(out, str) else "\n".join(out.values()))
