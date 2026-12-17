@@ -1,11 +1,10 @@
 # Code generation backends: LLVM AOT, LLVM JIT and ZJIT
 
-Status: research, 2026-12-17. Two points are decided by the owner: **types come from annotations, including
-those written with the `typing` module, and annotated code gets typed code generation**; and **code
-without annotations has two modes, slower boxed code or a compile error**
-([section 5.1](#51-types-come-from-annotations)). The rest is a recommendation. The document covers how zpython should turn typed and
-untyped Python into machine code. Language scope, object model and standard library are the subject of
-the general research in [pull request 1](https://github.com/pyrlyn/zpython/pull/1).
+Status: research, 2026-12-17. It covers how zpython should turn typed and untyped Python into machine code.
+The owner has since decided the questions it raised; [section 8](#8-what-the-owner-decided) lists the answers, and
+`PLAN.md` ([pull request 2](https://github.com/pyrlyn/zpython/pull/2)) is the current design. Where the two
+differ, the plan wins. Language scope, object model and standard library are the subject of `RESEARCH.md`
+([pull request 1](https://github.com/pyrlyn/zpython/pull/1)).
 
 ## 1. Summary
 
@@ -16,8 +15,9 @@ the general research in [pull request 1](https://github.com/pyrlyn/zpython/pull/
 2. **ZJIT is the second backend, for `zpython run` and unoptimized builds.** It compiles 10 to 17 times
    faster than LLVM's JIT, and its optimized code is 1.2 to 1.8 times slower than LLVM's.
    It needs the changes in [section 6](#6-what-zjit-is-missing) before it can run real Python code.
-3. **LLVM's JIT (LLJIT) comes last, if at all.** It produces the same code as AOT, so it only pays as a
-   top tier for long-running programs whose types are known only at run time.
+3. **LLVM's JIT (LLJIT) comes last.** It produces the same code as AOT, so it only pays as a
+   top tier for long-running programs whose types are known only at run time. The owner decided to build it,
+   after the ZJIT tier.
 4. **Type knowledge matters more than the backend.** Python compiled by LLVM to plain C API calls ran at
    0.8 times the speed of CPython 3.14. The same kernels with known types ran 16 to 18 times faster than
    CPython on LLVM, and 9 to 15 times faster on optimized ZJIT. Annotations are where zpython gets that
@@ -175,7 +175,7 @@ typed IR ──── explicit: int model, reference counts, error checks, slow 
    ├── LLVM emitter ── object file ──────── zpython build        (M1)
    ├── ZJIT emitter ── object file ──────── zpython build -O0    (M2)
    │              └── executable memory ─── zpython run          (M2)
-   └── LLVM emitter ── LLJIT ────────────── top tier             (later, if measured to pay)
+   └── LLVM emitter ── LLJIT ────────────── top tier             (last)
 ```
 
 ### 5.1 Types come from annotations
@@ -228,13 +228,14 @@ CPython 3.14:
 | permissive | compiled to boxed values: correct, with no promise of speed | existing programs and third-party packages |
 | strict | refused with an error that names the place and the missing annotation | code that must be fast throughout |
 
-Names and the default are not decided. We suggest permissive as the default and a `--strict` flag, because
-strict mode would reject most existing packages. Other details to settle with the implementation:
+Permissive is the default. Strict is chosen with a flag and applies only to the user's own modules (both decided by
+the owner); it would reject most existing packages otherwise. Details to settle with the implementation, with the
+suggested name `--strict`:
 
 - **What strict requires.** We suggest annotated parameters and results for every function, with locals
   still inferred. An explicit `Any` or `object` is a deliberate choice and should be accepted.
-- **Where strict applies.** It should cover the user's own modules and leave imported packages
-  permissive. Otherwise one unannotated dependency, or the standard library, makes the mode unusable.
+- **What counts as an own module.** Imported packages and the standard library stay permissive. Otherwise one
+  unannotated dependency makes the mode unusable. The exact boundary still needs a rule.
 - **Same results.** The mode decides only whether code is accepted. A program that compiles in both modes
   must behave the same in both, so they share one typed IR and one set of tests.
 
@@ -293,6 +294,9 @@ Mach-O, DWARF lines, and zrust's in-memory linker as an example of running ZJIT 
 
 ## 7. Suggested steps
 
+The plan has its own order of tasks, which replaces this one: generic code first, typed code on top of it. The steps
+remain here for the measurements they ask for.
+
 1. **Annotations, typed IR and LLVM AOT** for functions on `int`, `float`, `bool` and `Optional` of them,
    in both spellings, with real bigints behind the slow paths and checked entries. Done when a set of
    fixtures matches CPython, overflow included, and a wrong argument raises `TypeError`. Until the boxed
@@ -304,13 +308,18 @@ Mach-O, DWARF lines, and zrust's in-memory linker as an example of running ZJIT 
    CPython to be worth using.
 3. **ZJIT emitter** for `-O0` and `zpython run`, tested against the LLVM one on the same fixtures. Raise
    gaps 1, 2 and 4 in zjit first.
-4. **Decide on LLJIT** with numbers from step 2 on long-running programs.
+4. **LLJIT tier**, tuned with numbers from step 2 on long-running programs.
 
-## 8. Open questions for the owner
+## 8. What the owner decided
 
-1. Is `zpython run` (a JIT) part of the first release, or is zpython AOT only until the typed subset
-   works?
-2. Can zjit take the changes for gaps 1, 2 and 4, or should zpython treat it as fixed?
-3. Is a run-time dependency on libLLVM ever acceptable? If not, LLJIT is out and ZJIT is the only JIT.
-4. Which mode for code without annotations is the default, and is strict limited to the user's own
-   modules? Both modes are decided; section 5.1 suggests permissive by default and a limited strict.
+Answers of 2026-12-17 to the questions this document raised:
+
+1. **A JIT in the first release?** Yes, with at least the ZJIT tier. AOT is built first and the LLVM tier of the JIT
+   last.
+2. **Changes to zjit?** Possible, as separate pull requests in zjit, each made only after the owner says yes to it.
+   Gaps 1, 2 and 4 in section 6 are the candidates.
+3. **A run-time dependency on libLLVM?** Only in JIT mode. Programs built ahead of time do not depend on it.
+4. **Code without annotations?** Permissive by default. Strict is a flag, for the user's own modules only.
+
+Still open: what happens when an annotation is wrong. Section 5.1 assumes a `TypeError`, and so does the plan by
+default. The alternative is to run the generic version of the function.
