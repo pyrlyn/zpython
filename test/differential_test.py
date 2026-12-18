@@ -224,6 +224,21 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("cannot run", output)
         self.assertEqual(2, code)
 
+    def test_encoding_declarations_are_not_harness_directives(self):
+        self.program("cookie", "#!/usr/bin/env python3\n# coding: utf-8\n# exit: 0\n" + HELLO)
+        self.program("bom", "\ufeff# exit: 1\nraise ValueError('no')\n")
+        code, output = self.harness()
+        self.assertEqual(0, code, output)
+        self.assertIn("2, comparisons with zpython: 8 (8 passed", output)
+
+    def test_timeout_must_fit_the_platform_thread_wait(self):
+        self.program("hello", HELLO)
+        for limit in ("inf", "1e100"):
+            with self.subTest(limit=limit):
+                code, output = self.harness(limit=limit)
+                self.assertEqual(2, code, output)
+                self.assertIn("--timeout must be positive and at most", output)
+
     def test_wrong_directives_are_failures(self):
         cases = {
             "unknown": ("# frob: x\n", 'line 1: unknown directive "frob"'),

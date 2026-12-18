@@ -102,7 +102,7 @@ class Report:
 
 def read_directives(program):
     found = {}
-    with open(program, encoding="utf-8", errors="replace") as file:
+    with open(program, encoding="utf-8-sig", errors="replace") as file:
         for number, line in enumerate(file, 1):
             line = line.strip()
             if line and not line.startswith("#"):
@@ -111,6 +111,9 @@ def read_directives(program):
             if not match:
                 continue
             name, value = match.group(1), match.group(2).strip()
+            # A Python encoding cookie can have the same form as a harness directive.
+            if number <= 2 and re.match(r"#\s*coding:[ \t]*[-\w.]+", line):
+                continue
             if name not in DIRECTIVES:
                 raise DirectiveError(f'line {number}: unknown directive "{name}"')
             if name in found:
@@ -365,8 +368,10 @@ def main(arguments):
     parser.add_argument("directory", type=pathlib.Path, help="the directory of the programs")
     parser.add_argument("filters", nargs="*", metavar="filter", help="check only programs whose name contains this")
     options = parser.parse_args(arguments)
-    if not options.timeout > 0 or options.jobs < 1:
-        parser.error("--timeout and --jobs must be positive")
+    if not 0 < options.timeout <= threading.TIMEOUT_MAX:
+        parser.error(f"--timeout must be positive and at most {threading.TIMEOUT_MAX:g} seconds")
+    if options.jobs < 1:
+        parser.error("--jobs must be positive")
 
     zpython = options.zpython.resolve()
     try:
