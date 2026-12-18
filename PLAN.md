@@ -9,7 +9,7 @@ zpython compiles Python to native code. It has two compilation modes and two mem
 
 The reasons behind this design, with sources, are in [RESEARCH.md](RESEARCH.md). First measurements are in [`spikes/`](spikes/README.md), and a comparison of the code generators is in [pull request 4](https://github.com/pyrlyn/zpython/pull/4). Instructions for a coding agent are in [AGENT_PROMPT.md](AGENT_PROMPT.md). Each task has its own file in [`plan/`](plan/).
 
-**Status:** planning. No code yet.
+**Status:** the build, the command line and CI exist (T1). The compiler does not exist yet.
 
 **Names.** `zjit` is [pyrlyn/zjit](https://github.com/pyrlyn/zjit), the code generator that [zrust](https://github.com/pyrlyn/zrust) uses, not Ruby's ZJIT. `zgc` is [pyrlyn/zgc](https://github.com/pyrlyn/zgc), not the Java ZGC.
 

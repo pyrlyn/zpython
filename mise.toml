@@ -1,0 +1,22 @@
+# The pinned toolchain. toolchain.md lists the versions and how to change them.
+[tools]
+zig = "0.17.1"
+"conda:llvmdev" = "22.1.8"
+python = "3.15.3"
+
+# build.zig owns the steps, so `zig build ci` and `mise run ci` are the same.
+[tasks.build]
+description = "Build zpython into zig-out/bin"
+run = "zig build"
+
+[tasks.test]
+description = "Run all tests"
+run = "zig build test"
+
+[tasks.fmt]
+description = "Format Zig sources in place"
+run = "zig build fmt"
+
+[tasks.ci]
+description = "Check formatting, build and test, as CI does"
+run = "zig build ci"

@@ -1,0 +1,16 @@
+.{
+    .name = .zpython,
+    .version = "0.1.0-dev",
+    .fingerprint = 0xc06249000844c1ab, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "lib",
+        "runtime",
+        "src",
+        "LICENSE",
+        "README.md",
+    },
+}
