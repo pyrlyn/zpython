@@ -1,9 +1,18 @@
+---
+title: "Code generation backends: LLVM AOT, LLVM JIT and ZJIT"
+aliases:
+  - Backends
+tags:
+  - zpython
+  - research
+---
+
 # Code generation backends: LLVM AOT, LLVM JIT and ZJIT
 
 Status: research, 2026-12-17. It covers how zpython should turn typed and untyped Python into machine code.
 The owner has since decided the questions it raised; [section 8](#8-what-the-owner-decided) lists the answers, and
 `PLAN.md` ([pull request 2](https://github.com/pyrlyn/zpython/pull/2)) is the current design. Where the two
-differ, the plan wins. Language scope, object model and standard library are the subject of `RESEARCH.md`
+differ, the plan wins. Language scope, object model and standard library are the subject of [[RESEARCH]]
 ([pull request 1](https://github.com/pyrlyn/zpython/pull/1)).
 
 ## 1. Summary
