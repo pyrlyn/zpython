@@ -86,7 +86,7 @@ WARNING: no zpython configuration is available. Programs that ran under CPython 
 
 `mise run ci` passes locally, on macOS arm64.
 
-CI run [50308247587](https://github.com/pyrlyn/zpython/actions/runs/50308247587), on commit `e44fe60`: "Linux x86_64" passed in 2m0s. The "macOS arm64" job had waited 13 minutes for a runner when this file was written and had not started, so CI does not confirm macOS here. The pull request shows the state of the checks.
+CI run [50310490265](https://github.com/pyrlyn/zpython/actions/runs/50310490265), on commit `7b37459`: "Linux x86_64" and "macOS arm64" passed, each with the 26 tests and the warning above in its log. That commit has all the code; the one after it changes only this paragraph.
 
 ## Assumptions
 
