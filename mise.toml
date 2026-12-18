@@ -10,8 +10,9 @@ description = "Build zpython into zig-out/bin"
 run = "zig build"
 
 [tasks.test]
-description = "Run all tests"
-run = "zig build test"
+description = "Run all tests; `mise run test -- <filter>` selects programs of test/run by name"
+# mise appends the arguments to this line, and `--` hands them to the harness.
+run = "zig build test --"
 
 [tasks.fmt]
 description = "Format Zig sources in place"
