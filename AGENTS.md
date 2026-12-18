@@ -8,6 +8,7 @@ zpython compiles Python to native code and is written in Zig. [PLAN.md](PLAN.md)
 mise install     # the pinned tools (toolchain.md)
 mise run build   # zig-out/bin/zpython
 mise run test    # all tests
+mise run test -- hello   # all tests, but only the programs of test/run whose name contains "hello"
 mise run fmt     # format Zig sources in place
 mise run ci      # what CI runs: formatting check, build, tests
 ```
@@ -17,6 +18,8 @@ mise run ci      # what CI runs: formatting check, build, tests
 ## Layout
 
 PLAN.md §10 says what belongs in each directory. A directory that holds only `.gitkeep` is waiting for its task; delete the placeholder with the first real file.
+
+Each program in `test/run` runs under CPython and under every configuration of zpython, and the results are compared. `test/differential.py` is the harness; its first comment lists the directives that a program can carry.
 
 ## Rules
 
