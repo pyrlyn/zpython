@@ -1,3 +1,12 @@
+---
+title: "Research: compiling Python to native code"
+aliases:
+  - Research
+tags:
+  - zpython
+  - research
+---
+
 # zpython — Research: compiling Python to native code
 
 Status: research, December 2026. Two things are decided by the owner:

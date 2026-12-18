@@ -1,0 +1,85 @@
+---
+title: Usage
+tags:
+  - zpython
+  - guide
+---
+
+# Usage
+
+> [!warning] Two commands only
+> The executable cannot compile or run Python yet. It has `help` and `version`. The commands and
+> flags of the plan are listed under [[#Planned commands and flags]].
+
+## Install
+
+There is no release and no package. Build from source ([[Build]]):
+
+```sh
+mise install
+mise run build            # zig-out/bin/zpython
+```
+
+## Commands
+
+```
+Usage: zpython <command>
+
+Commands:
+  help     print this help
+  version  print the versions of zpython, of the toolchain that built it
+           and of the Python language it compiles
+```
+
+### `zpython help`
+
+Prints the usage text to stdout and exits with code 0.
+
+### `zpython version`
+
+Prints four lines to stdout and exits with code 0: the zpython version from `build.zig.zon`, the
+Zig version that built it, the LLVM version that `llvm-config` reported at build time, and the
+Python language version.
+
+```
+$ zig-out/bin/zpython version
+zpython 0.1.0-dev
+zig 0.17.1
+llvm 22.1.8
+python 3.15
+```
+
+The last line is the language version, not the patch release of the reference CPython.
+
+### Errors
+
+Every error goes to stderr and exits with code 2.
+
+| Input | Message |
+|---|---|
+| no command | the usage text |
+| an unknown command, such as `zpython frob` | `zpython: unknown command "frob"; run "zpython help" for the list` |
+| an extra argument, such as `zpython version -x` | `zpython version: unexpected argument "-x"` |
+
+Neither command takes arguments or flags, and there is no configuration file or environment
+variable.
+
+## Planned commands and flags
+
+These come from [PLAN.md](../PLAN.md) and the [README](../README.md). None is implemented:
+today `zpython build` and `zpython run` are unknown commands.
+
+| Planned | Meaning in the plan |
+|---|---|
+| `zpython build` | compile ahead of time through LLVM into a standalone executable |
+| `zpython run` | compile while the program runs: zjit first, LLVM for hot code |
+| `--memory=gc` | count references and collect cycles through zgc (default) |
+| `--memory=arc` | count references only; cycles leak and can be reported |
+| `--strict` | refuse code without annotations in the user's own modules |
+| `--jit=baseline` | never load libLLVM in `zpython run` |
+| `--gc=incremental` | use zgc's `incremental` library in GC mode |
+| `--arc-cycles=report` | show leaked cycles in ARC mode |
+| `--include` | add a module that is imported by a computed name to an ahead-of-time build |
+
+The name and details of `--strict` are a default of PLAN.md §12, an open question for the owner.
+See [[Architecture#Planned pipeline]] for how the modes fit together.
