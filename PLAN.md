@@ -53,7 +53,7 @@ Not goals before the first release: Windows, running C extensions, removing the 
 | D2 | Two memory modes: GC through zgc, or ARC. | Owner |
 | D3 | All project files are in English. | Owner |
 | D4 | In the JIT, zjit compiles everything fast and LLVM recompiles hot code. Both are fed from one shared IR (MIR); LLVM IR is not translated to zjit. | Owner |
-| D5 | The parser and the rest of the frontend are written in Zig, because the JIT and `eval` need them at run time. CPython, with its `ast`, is used only to test. | Owner |
+| D5 | The frontend starts from CPython's `ast`: a script run by the pinned CPython parses the source and hands the tree to zpython (T8). A tokenizer and parser in Zig come later (T49), before `eval` (T36) and the first release, because `eval` needs a parser in the process and an installed zpython must not need Python. Until T49, building or running a program needs the pinned CPython on that machine; the programs that `zpython build` makes never do. Changed on 2026-12-23: the Zig parser no longer comes first. | Owner |
 | D6 | Full Python with a generic path, not a static subset. | Owner, follows from D14 |
 | D7 | Exceptions are error results, not stack unwinding. | Owner |
 | D8 | Optimised code leaves through ordinary exit blocks, not LLVM stack maps. | Default, tested by T7 |
@@ -74,7 +74,7 @@ Not goals before the first release: Windows, running C extensions, removing the 
 ## 3. Architecture
 
 ```
- source ─► parser ─► scopes ─► MIR ─► ownership, counts, generators
+ source ─► AST ────► scopes ─► MIR ─► ownership, counts, generators
                                 │
               ┌─────────────────┴──────────────────┐
               ▼                                    ▼
@@ -187,7 +187,7 @@ Seen in zjit at commit `6ace677`: no arithmetic that reports overflow, no atomic
 
 There is no compiler in the executable, so `eval`, `exec` and `compile` raise an error that names the call. Modules imported by a computed name must be added with `--include`. CPython's `dataclasses` and `namedtuple` use `exec` and `eval` themselves, so T37 supplies versions that do not.
 
-The executable does not depend on libLLVM, Python or Zig. LLVM runs only on the machine that builds it.
+The executable does not depend on libLLVM, Python or Zig. LLVM runs only on the machine that builds it, and so does CPython until the parser in Zig exists (D5, T49).
 
 ## 8. Memory modes
 
@@ -224,7 +224,7 @@ Points to know:
 ```
 src/
   main.zig         command line
-  frontend/        tokenizer, parser, scopes, lowering to MIR
+  frontend/        reader of CPython's `ast`, tokenizer and parser (T49), scopes, lowering to MIR
   mir/             data structures, verifier, interpreter, passes
   types/           inference
   codegen/llvm/    LLVM bindings and lowering
@@ -275,7 +275,7 @@ The modes arrive in the order of D15: AOT (T18), the zjit tier (T19, T33), then 
 | 2. A running language | T13–T25 | the complete language runs in all four configurations |
 | 3. Memory modes | T26–T28 | both memory modes are correct and cheap |
 | 4. Types and AOT speed | T29–T32 | typed programs run much faster than CPython in AOT mode |
-| 5. JIT tiers | T33–T36 | the zjit tier is fast and complete; with T34 and T35, hot programs reach AOT speed |
+| 5. JIT tiers | T33–T36, T49 | the zjit tier is fast and complete and has its own parser; with T34 and T35, hot programs reach AOT speed |
 | 6. Standard library and threads | T37–T43 | real scripts and services run |
 | 7. Hardening and release | T44–T48 | the first release |
 
@@ -301,7 +301,7 @@ Each task file holds the reason, the work, the conditions for done and the check
 
 | Task | Priority | Complexity | Depends on |
 |---|---|---|---|
-| [T8](plan/T8/task.md) Tokenizer and parser | P0 | 4 | T2 |
+| [T8](plan/T8/task.md) Syntax trees from CPython's `ast` | P0 | 2 | T2 |
 | [T9](plan/T9/task.md) Scopes and symbol tables | P0 | 2 | T8 |
 | [T10](plan/T10/task.md) Specify MIR | P0 | 4 | T6, T7 |
 | [T11](plan/T11/task.md) MIR data structures, verifier, printer and interpreter | P0 | 3 | T10 |
@@ -349,7 +349,8 @@ Each task file holds the reason, the work, the conditions for done and the check
 | [T33](plan/T33/task.md) Inline caches and type feedback | P1 | 3 | T24, T25 |
 | [T34](plan/T34/task.md) The optimising tier through LLVM | P2 | 5 | T30, T33, T40 |
 | [T35](plan/T35/task.md) Enter optimised loops and drop stale code | P2 | 4 | T34 |
-| [T36](plan/T36/task.md) `eval`, `exec` and `compile` | P2 | 3 | T33, T37 |
+| [T36](plan/T36/task.md) `eval`, `exec` and `compile` | P2 | 3 | T33, T37, T49 |
+| [T49](plan/T49/task.md) Tokenizer and parser in Zig | P1 | 4 | T8 |
 
 ### Phase 6: Standard library and threads
 
@@ -371,4 +372,4 @@ Each task file holds the reason, the work, the conditions for done and the check
 | [T45](plan/T45/task.md) Differential fuzzing | P1 | 3 | T33 |
 | [T46](plan/T46/task.md) Benchmarks | P1 | 3 | T32, T40 |
 | [T47](plan/T47/task.md) Debugging and profiling | P2 | 3 | T32, T33 |
-| [T48](plan/T48/task.md) Documentation and the first release | P2 | 3 | T41, T44, T45, T46, T47 |
+| [T48](plan/T48/task.md) Documentation and the first release | P2 | 3 | T41, T44, T45, T46, T47, T49 |

@@ -10,7 +10,7 @@ agent:
 
 JIT mode has the compiler in the process, so it can support what an AOT build cannot.
 
-Phase: 5, JIT tiers. Depends on: [T33](../T33/task.md), [T37](../T37/task.md).
+Phase: 5, JIT tiers. Depends on: [T33](../T33/task.md), [T37](../T37/task.md), [T49](../T49/task.md).
 
 ## Work
 

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Zig | 0.17.1 | `zig` | compiles zpython and runs the build (`build.zig`) |
 | LLVM | 22.1.8 | `conda:llvmdev` | the code generator for `zpython build` and for hot code in `zpython run`; T3 binds it |
-| CPython | 3.15.3 | `python` | the reference that tests compare with, and later the source of `lib/` |
+| CPython | 3.15.3 | `python` | the reference that tests compare with, the parser of the frontend until T49 (PLAN.md D5), and later the source of `lib/` |
 | mise | 2026.12.1 | `.github/workflows/ci.yml` | installs the tools above in CI |
 
 Zig and LLVM are the versions of PLAN.md D20, the same as zrust and zgo. The Python language version is 3.15 (D12); the patch release of CPython is pinned so that every host tests against the same reference.
