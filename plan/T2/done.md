@@ -11,7 +11,7 @@ Pull request: [#6](https://github.com/pyrlyn/zpython/pull/6).
   - prints each failure with its kind and the command line that reproduces it, then the absent configurations and the counts.
 - Every command has a time limit (`--timeout`, 10 seconds by default), runs in its own process group, which is killed afterwards, and has at most 1 MiB of each stream kept.
 - The configurations are a table (`CONFIGURATIONS`), and so are their command lines (`COMMAND_LINES`).
-- `test/differential_test.py`, the harness's own tests (26), and `test/fake_zpython.py`, the stand-in for zpython that they use.
+- `test/differential_test.py`, the harness's own tests (28), and `test/fake_zpython.py`, the stand-in for zpython that they use.
 - `test/run/hello.py`, `exit_code.py` and `uncaught_exception.py`, the first programs.
 - `build.zig`: `zig build test` runs the harness's tests and then the harness on `test/run` with the zpython it has just built. The arguments after `--` go to the harness. `mise.toml` forwards them.
 - `AGENTS.md` names the filter and points to the directives.
@@ -74,7 +74,7 @@ $ mise run test
 [test] $ zig build test --
 ..........................
 ----------------------------------------------------------------------
-Ran 26 tests in 28.599s
+Ran 28 tests in 24.151s
 
 OK
 ref  exit_code: CPython only
@@ -86,7 +86,7 @@ WARNING: no zpython configuration is available. Programs that ran under CPython 
 
 `mise run ci` passes locally, on macOS arm64.
 
-CI run [50310490265](https://github.com/pyrlyn/zpython/actions/runs/50310490265), on commit `7b37459`: "Linux x86_64" and "macOS arm64" passed, each with the 26 tests and the warning above in its log. That commit has all the code; the one after it changes only this paragraph.
+CI run [50322581156](https://github.com/pyrlyn/zpython/actions/runs/50322581156), on commit `55b8bba`, the last commit with code: "Linux x86_64" and "macOS arm64" passed, each with the 28 tests and the warning above in its log.
 
 ## Assumptions
 
