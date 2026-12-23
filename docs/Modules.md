@@ -43,7 +43,7 @@ Each of these holds only `.gitkeep`. The right column is what PLAN.md §10 plans
 
 | Directory | Planned content |
 |---|---|
-| `src/frontend/` | tokenizer, parser, scopes, lowering to MIR |
+| `src/frontend/` | reader of CPython's `ast`, tokenizer and parser (T49), scopes, lowering to MIR |
 | `src/mir/` | data structures, verifier, interpreter, passes |
 | `src/types/` | inference |
 | `src/codegen/llvm/` | LLVM bindings and lowering |

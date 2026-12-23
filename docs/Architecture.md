@@ -46,7 +46,7 @@ dependencies of the build. See [[Modules]] for every directory and [[Build]] for
 
 ```mermaid
 flowchart TD
-    src["Python source"] --> parser["parser"] --> scopes["scopes"] --> mir["MIR"]
+    src["Python source"] --> parser["syntax tree<br/>CPython's ast first, Zig parser later"] --> scopes["scopes"] --> mir["MIR"]
     mir --> passes["ownership, counts, generators"]
     passes --> aot["zpython build<br/>types, fewer counts<br/>MIR to LLVM IR to object"]
     passes --> jit["zpython run<br/>tier 1: MIR to zjit IR to code<br/>tier 2: MIR + feedback to LLVM IR to ORC"]
@@ -59,7 +59,7 @@ The components, as the plan names them:
 
 | Component | Role in the plan | Planned location |
 |---|---|---|
-| Frontend | Tokenizer, parser, scopes and lowering to MIR, written in Zig because the JIT and `eval` need them at run time (D5) | `src/frontend/` |
+| Frontend | Reader of CPython's `ast`, then a tokenizer and parser in Zig (T49) before `eval` needs one at run time; scopes and lowering to MIR (D5) | `src/frontend/` |
 | MIR | A typed SSA form with block parameters; holds the meaning of Python, ownership and error edges | `src/mir/` |
 | Type inference | Types from annotations and inference; typed code is an addition to the generic path | `src/types/` |
 | LLVM lowering | MIR to LLVM IR, for ahead-of-time builds and the JIT's second tier | `src/codegen/llvm/` |
