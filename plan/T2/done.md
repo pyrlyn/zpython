@@ -74,7 +74,7 @@ $ mise run test
 [test] $ zig build test --
 ..........................
 ----------------------------------------------------------------------
-Ran 28 tests in 24.151s
+Ran 28 tests in 22.227s
 
 OK
 ref  exit_code: CPython only
