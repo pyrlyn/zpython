@@ -10,7 +10,7 @@ agent:
 
 A release is a promise about what works.
 
-Phase: 7, Hardening and release. Depends on: [T41](../T41/task.md), [T44](../T44/task.md), [T45](../T45/task.md), [T46](../T46/task.md), [T47](../T47/task.md).
+Phase: 7, Hardening and release. Depends on: [T41](../T41/task.md), [T44](../T44/task.md), [T45](../T45/task.md), [T46](../T46/task.md), [T47](../T47/task.md), [T49](../T49/task.md).
 
 ## Work
 
