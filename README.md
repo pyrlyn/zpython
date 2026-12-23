@@ -25,6 +25,7 @@ mise run ci               # formatting check, build and tests
 
 ## Documents
 
+- [docs/Home.md](docs/Home.md): the map of the documentation, which is kept as an Obsidian vault.
 - [RESEARCH.md](RESEARCH.md): prior art, why Python is hard to compile, and the reasons for this design.
 - [PLAN.md](PLAN.md): architecture, decisions, open questions, phases and the list of tasks.
 - [plan/](plan/): one folder for each task.
