@@ -74,6 +74,26 @@ pub fn build(b: *std.Build) void {
     reference_test.expectStdOutEqual(python_version ++ "\n");
     test_step.dependOn(&reference_test.step);
 
+    const harness_tests = b.addSystemCommand(&.{"python3"});
+    harness_tests.setName("the differential harness's own tests");
+    harness_tests.addFileArg(b.path("test/differential_test.py"));
+    harness_tests.has_side_effects = true;
+    harness_tests.step.dependOn(&reference_test.step);
+    test_step.dependOn(&harness_tests.step);
+
+    // Each program in test/run under CPython and under every configuration
+    // that this zpython has. The arguments after `--` select programs by name.
+    const differential = b.addSystemCommand(&.{"python3"});
+    differential.setName("test/run against CPython");
+    differential.addFileArg(b.path("test/differential.py"));
+    differential.addArg("--zpython");
+    differential.addArtifactArg(exe);
+    differential.addDirectoryArg(b.path("test/run"));
+    differential.addPassthruArgs();
+    differential.has_side_effects = true;
+    differential.step.dependOn(&reference_test.step);
+    test_step.dependOn(&differential.step);
+
     const fmt_step = b.step("fmt", "Format Zig sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
 
