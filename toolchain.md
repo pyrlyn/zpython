@@ -22,4 +22,4 @@ To change a version, change it in each of these places and in the table above, i
 
 ## Hosts
 
-CI runs `mise run ci` on macOS arm64 (`macos-15`) and Linux x86-64 (`ubuntu-24.04`). Windows is not a goal before the first release (PLAN.md §1).
+CI runs `mise run ci` on Linux x86-64 (`ubuntu-24.04`), then on macOS arm64 (`macos-15`). Windows is not a goal before the first release (PLAN.md §1).

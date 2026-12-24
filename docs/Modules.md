@@ -89,6 +89,7 @@ that claimed it. A task is closed when its folder has a `done.md` with the evide
 The notes of this vault, starting from [[Home]]. PLAN.md §10 also places future design documents
 here (`mir.md`, `abi.md`, `memory.md`, `zjit.md`, `zgc.md` and `spikes/`); they do not exist yet.
 
-## CI: `.github/workflows/ci.yml`
+## CI: `.github/workflows/`
 
-One workflow with one job on two hosts. See [[Build#CI]].
+Two workflows: `ci.yml` lints, then tests on Linux, then on macOS; `ci-command.yml` starts it from a
+`/ci` comment on a pull request. See [[Build#CI]].

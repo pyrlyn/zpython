@@ -73,17 +73,20 @@ an empty placeholder.
 
 ## CI
 
-[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every pull request and on pushes
-to `main`. It has one job on two hosts:
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on pushes to `main` and once per pull
+request, when it is opened or marked ready for review. Drafts and later pushes start nothing;
+comment `/ci` or `run ci` on the pull request to run it for the last commit. The jobs run one
+after another, and a failed one stops the rest:
 
-| Name | Runner |
-|---|---|
-| Linux x86_64 | `ubuntu-24.04` |
-| macOS arm64 | `macos-15` |
+| Name | Runner | Command |
+|---|---|---|
+| Lint | `ubuntu-24.04` | `zig build fmt-check` |
+| Linux x86_64 | `ubuntu-24.04` | `mise run ci` |
+| macOS arm64 | `macos-15` | `mise run ci` |
 
-Each job checks out the repository, installs mise 2026.12.1 with the pinned tools, and runs
-`mise run ci`. Nothing else runs in CI, so its result is the exit code of that command. Windows
-is not a goal before the first release (PLAN.md §1).
+Each job checks out the repository, installs mise 2026.12.1 with the pinned tools, and runs its
+command, so its result is the exit code of that command. Windows is not a goal before the first
+release (PLAN.md §1).
 
 ## Spikes
 
