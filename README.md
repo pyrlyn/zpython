@@ -1,11 +1,4 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="zpython logo" width="96" height="96">
-  </picture>
-</p>
-
-# zpython
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" width="32" height="32" align="absmiddle" alt=""></picture> zpython</h1>
 
 A compiler from Python to native code, written in Zig. Early stage: the build, the command line and CI exist, the compiler does not yet. The table shows what is planned.
 
