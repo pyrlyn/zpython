@@ -6,6 +6,7 @@ from [pull request 3](https://github.com/pyrlyn/zpython/pull/3), which holds the
 | Folder | Question | Run |
 |---|---|---|
 | [`value-cost`](value-cost) | What do boxed, tagged and unboxed integers cost, and plain, biased and atomic counts? | `value-cost/run.sh python3.14 python3.15` |
+| [`values`](values) | Low-bit tagging or NaN-boxing, and what share of the time is counting? Results in [values.md](../docs/spikes/values.md) | `zig build bench-values` |
 | [`exception-cost`](exception-cost) | Unwinding or error returns? | `clang++ -O2 -std=c++17 exception-cost/exc.cpp -o /tmp/exc && /tmp/exc` |
 | [`stdlib-survey`](stdlib-survey) | How dynamic and how annotated is the standard library? | `python3.14 stdlib-survey/survey.py` |
 

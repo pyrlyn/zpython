@@ -57,7 +57,7 @@ Not goals before the first release: Windows, running C extensions, removing the 
 | D6 | Full Python with a generic path, not a static subset. | Owner, follows from D14 |
 | D7 | Exceptions are error results, not stack unwinding. | Owner |
 | D8 | Optimised code leaves through ordinary exit blocks, not LLVM stack maps. | Default, tested by T7 |
-| D9 | A small int is tagged in the low bit of a 64-bit word. | Default, tested by T6 |
+| D9 | A small int is tagged in the low bit of a 64-bit word. | Default. T6 confirms it for ints and proposes to store most floats in the word too ([values.md](docs/spikes/values.md)): owner |
 | D10 | One global runtime lock at first. | Default |
 | D11 | GC mode uses zgc's `perceus`: reference counting plus cycle collection. | Owner |
 | D12 | The language version is Python 3.15. Later support for C extensions aims at its `abi3t` stable ABI. | Owner |
@@ -115,7 +115,7 @@ A reference interpreter for tests runs MIR directly, so a wrong pass and a wrong
 
 In generic code a value is one 64-bit word. The low bit marks an integer of 63 bits; otherwise the word is a pointer to an object. Larger integers and floats are objects. In typed code an `int` is an `i64` with an overflow check, and a `float` is a double.
 
-Low-bit tagging is the default because integers are more common than floats in generic code, and typed code keeps floats unboxed anyway. T6 tests this against NaN-boxing. In two hand-written integer kernels, tagged and overflow-checked code ran 15 to 48 times faster than CPython 3.14 ([`spikes/`](spikes/README.md)). That is an upper bound for small kernels, not a forecast.
+Low-bit tagging is the default because integers are more common than floats in generic code, and typed code keeps floats unboxed anyway. T6 measured this against NaN-boxing and against a layout that keeps most floats in the word, and proposes the last one ([values.md](docs/spikes/values.md)). In two hand-written integer kernels, tagged and overflow-checked code ran 15 to 48 times faster than CPython 3.14 ([`spikes/`](spikes/README.md)). That is an upper bound for small kernels, not a forecast.
 
 ### 5.2 Objects
 
@@ -261,6 +261,7 @@ For the owner. Work goes on with the default until there is an answer; tasks tha
 2. **Details of strict mode.** Default: the flag is `--strict`; it requires annotated parameters and results on every function, infers local variables, and accepts an explicit `Any` or `object`. "Own modules" are those under the directory of the program's entry file, without the standard library and installed packages.
 3. **What comes first after the language works:** libraries for tools and services, or speed for numeric code? Default: both phases in parallel, as the dependencies allow.
 4. **The name itself.** D21 sets when it is decided, not what it is (T48).
+5. **Floats in the word (D9).** T6 proposes to keep the 63-bit tagged int and to store most floats in the word, as Ruby does; in generic code that halved the time of a float loop ([values.md](docs/spikes/values.md)). Default: floats on the heap. T10 needs the answer.
 
 ## 13. Milestones
 
