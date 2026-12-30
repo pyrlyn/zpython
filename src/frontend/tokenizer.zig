@@ -907,3 +907,21 @@ fn isOctal(c: u8) bool {
 fn isBinary(c: u8) bool {
     return c == '0' or c == '1';
 }
+
+fn expectKinds(expected: []const Kind, text: []const u8) !void {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const tokens = try tokenize(memory.allocator(), text, null);
+    var kinds: std.ArrayList(Kind) = .empty;
+    for (tokens.list) |token| try kinds.append(memory.allocator(), token.kind);
+    try std.testing.expectEqualSlices(Kind, expected, kinds.items);
+}
+
+test "lines and indentation" {
+    try expectKinds(&.{.end}, "");
+    try expectKinds(&.{ .name, .newline, .end }, "\n# a comment\na\n\n");
+    try expectKinds(&.{ .@"if", .name, .@":", .newline, .indent, .name, .newline, .dedent, .name, .newline, .end }, "if a:\n  b\n\nc\n");
+    // Brackets and a backslash join lines.
+    try expectKinds(&.{ .name, .@"=", .@"(", .name, .@")", .newline, .end }, "a = (\n  b\n)\n");
+    try expectKinds(&.{ .name, .@"+", .name, .newline, .end }, "a + \\\nb\n");
+}

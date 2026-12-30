@@ -38,8 +38,8 @@ Commands:
 Prints the syntax tree of a Python file as `ast.dump(tree, include_attributes=True)` does, on one
 line, and exits with code 0. It is a tool for work on zpython itself.
 
-CPython 3.15 parses the file ([[ast-format|Syntax tree format]]), so `python3.15` must be on `PATH`.
-CPython's warnings about the file go to stderr.
+zpython parses the file itself ([[parser|Parser]]), so no Python has to be installed. A file with a
+syntax error gives CPython's message with the line and the column on stderr.
 
 ### `zpython help`
 

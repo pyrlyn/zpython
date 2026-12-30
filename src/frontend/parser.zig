@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const ast = @import("ast.zig");
+const ast_dump = @import("ast_dump.zig");
 const literals = @import("literals.zig");
 const source = @import("source.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -2969,3 +2970,43 @@ const DepthWalk = struct {
         }
     }
 };
+
+fn expectTree(expected: []const u8, text: []const u8) !void {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    var out: std.Io.Writer.Allocating = .init(memory.allocator());
+    try ast_dump.dump(memory.allocator(), (try parse(memory.allocator(), text)).module, &out.writer);
+    try std.testing.expectEqualStrings(expected, out.written());
+}
+
+fn expectMistake(line: u32, column: u32, message: []const u8, text: []const u8) !void {
+    var memory: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer memory.deinit();
+    const failure = (try parse(memory.allocator(), text)).failure;
+    try std.testing.expectEqualStrings(message, failure.message);
+    try std.testing.expectEqual([2]u32{ line, column }, .{ failure.line, failure.column });
+}
+
+// test/parser.py compares with CPython. These are for a quick look without it.
+test "a tree has the positions of the source" {
+    try expectTree("Module()", "");
+    try expectTree(
+        "Module(body=[Assign(targets=[Name(id='a', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], " ++
+            "value=BinOp(left=Name(id='b', lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), op=Add(), " ++
+            "right=Constant(value=1, lineno=2, col_offset=2, end_lineno=2, end_col_offset=3), " ++
+            "lineno=1, col_offset=4, end_lineno=2, end_col_offset=3), lineno=1, col_offset=0, end_lineno=2, end_col_offset=3)])",
+        "a = b + \\\n  1",
+    );
+}
+
+test "mistakes" {
+    try expectMistake(1, 5, "invalid syntax", "a = ;");
+    try expectMistake(2, 6, "invalid syntax. Perhaps you forgot a comma?", "a\nb = [c d]");
+    try expectMistake(1, 5, "'(' was never closed", "a = (b\nc = 1");
+    try expectMistake(2, 1, "expected an indented block after 'if' statement on line 1", "if a:\nb");
+    try expectMistake(1, 1, "illegal target for annotation", "(a).b: c");
+}
+
+test "nesting that is too deep is a mistake" {
+    try expectMistake(1, 1001, "the code nests more than 1000 levels deep", &@as([5000]u8, @splat('-')));
+}

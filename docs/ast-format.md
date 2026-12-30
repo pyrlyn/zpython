@@ -10,22 +10,24 @@ tags:
 # Syntax tree format
 
 How [ast_export.py](../src/frontend/ast_export.py), run by CPython, hands a syntax tree to zpython
-([T8](../plan/T8/task.md), D5). It is a private format between two files of one zpython build:
-nothing stores it, and both sides change together. The parser in Zig (T49) will make it a test tool.
+([T8](../plan/T8/task.md), D5). Only tests use it since zpython has a [[parser]] of its own. It is a
+private format between two files of one version of zpython: nothing stores it, and both sides change
+together.
 
 ## The call
 
-`zpython` has the script inside and runs
+[build.zig](../build.zig) runs
 
 ```
-python3.15 -I -S -c <script> <language version> <file>
+python3 -I -S src/frontend/ast_export.py <language version> <file>
 ```
 
-- `python3.15`, the name with the pinned language version, is looked up on `PATH`. The script
-  checks the version again and refuses anything but CPython of that version.
+and gives the output to the fuzzer ([src/frontend/ast_fuzz.zig](../src/frontend/ast_fuzz.zig)).
+
+- The script refuses anything but CPython of the language version.
 - `-I` keeps modules of the current directory and `PYTHON*` variables out: a file named `ast.py`
   next to the program must not replace CPython's.
-- The tree goes to stdout. Warnings of CPython about the file go to stderr, and zpython passes them on.
+- The tree goes to stdout, and CPython's warnings about the file go to stderr.
 - Exit code 0 means that stdout holds a result, which can be a syntax error. Exit code 2 means that
   the script has written the reason to stderr: another Python, or a file that cannot be read.
 

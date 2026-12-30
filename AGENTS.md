@@ -11,7 +11,7 @@ mise run test    # all tests
 mise run test -- hello   # all tests, but only the programs of test/run whose name contains "hello"
 mise run test-parser   # syntax trees against CPython, part of `test`
 mise run test-scopes   # scopes against CPython, part of `test`
-mise run fuzz-parser   # damaged syntax trees for ten minutes
+mise run fuzz-parser   # damaged programs for ten minutes
 mise run fmt     # format Zig sources in place
 mise run ci      # what CI runs: formatting check, build, tests
 ```

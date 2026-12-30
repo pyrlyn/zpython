@@ -37,7 +37,7 @@ mise run build   # zig-out/bin/zpython
 mise run test    # all tests
 mise run test-parser   # syntax trees against CPython, part of `test`
 mise run test-scopes   # scopes against CPython, part of `test`
-mise run fuzz-parser   # damaged syntax trees for ten minutes
+mise run fuzz-parser   # damaged programs for ten minutes
 mise run fmt     # format Zig sources in place
 mise run ci      # what CI runs: formatting check, build, tests
 ```
@@ -51,7 +51,7 @@ the same.
 | `test` | `zig build test` | runs all tests |
 | `test-parser` | `zig build test-parser` | compares syntax trees with CPython's, part of `test` |
 | `test-scopes` | `zig build test-scopes` | compares scopes with CPython's, part of `test` |
-| `fuzz-parser` | `zig build fuzz-parser` | reads damaged syntax trees for ten minutes; `-Dfuzz-seconds=30` for less |
+| `fuzz-parser` | `zig build fuzz-parser` | parses damaged programs for ten minutes; `-Dfuzz-seconds=30` for less |
 | – | `zig build test-llvm` | runs the tests of the [[LLVM]] binding alone |
 | – | `zig build test-zjit` | runs the tests of what zpython needs from [[zjit]] |
 | – | `zig build bench-zjit` | measures 10,000 small functions in [[zjit]] |
@@ -69,16 +69,18 @@ described in [[Usage]].
 
 `zig build test` runs these checks:
 
-- the unit tests of `zpython`: the command line, the reader of syntax trees and their dump;
+- the unit tests of `zpython`: the command line, the frontend and the dump of syntax trees;
 - [test/parser.py](../test/parser.py), which compares `zpython ast` with CPython's `ast.dump` over
-  CPython's library, over a file with every node class, and over generated files with every
-  character and 40,000 numbers, and its errors with CPython's over the files of
-  `test/parser/invalid`. It fails if a node class is in none of the files;
+  CPython's library, over a file with every node class, over generated files with every character,
+  every name of a character and 40,000 numbers, and over 2000 random damaged programs, and its errors
+  with CPython's over `test/parser/snippets.txt` and the files of `test/parser/invalid`. It fails if a
+  node class is in none of the files. `python3 test/parser.py --zpython zig-out/bin/zpython --random
+  20000 --seed 7` tries more;
 - [test/scopes.py](../test/scopes.py), which compares `zpython scopes` with CPython's `symtable` over
   CPython's library, over the programs in `test/scopes` (`invalid.txt` has one for each error) and over
   1000 random programs. `python3 test/scopes.py --zpython zig-out/bin/zpython --random 20000 --seed 7`
   tries more;
-- 200,000 damaged syntax trees ([src/frontend/ast_fuzz.zig](../src/frontend/ast_fuzz.zig)), the same
+- 200,000 damaged programs and syntax trees ([src/frontend/ast_fuzz.zig](../src/frontend/ast_fuzz.zig)), the same
   ones each time;
 - `zpython version`, run from the built executable, with its output compared to the versions the
   build knows;
