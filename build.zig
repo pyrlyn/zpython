@@ -93,6 +93,18 @@ pub fn build(b: *std.Build) void {
     parser_test_step.dependOn(&parser_test.step);
     test_step.dependOn(parser_test_step);
 
+    const scopes_test_step = b.step("test-scopes", "Compare scopes with CPython's over its library");
+    const scopes_test = b.addSystemCommand(&.{"python3"});
+    scopes_test.setName("scopes against CPython");
+    scopes_test.addFileArg(b.path("test/scopes.py"));
+    scopes_test.addArgs(&.{ "--random", "1000", "--zpython" });
+    scopes_test.addArtifactArg(exe);
+    // The library belongs to the CPython on PATH.
+    scopes_test.has_side_effects = true;
+    scopes_test.step.dependOn(&reference_test.step);
+    scopes_test_step.dependOn(&scopes_test.step);
+    test_step.dependOn(scopes_test_step);
+
     // Damaged trees: a fixed number of them in every test run, and for as
     // long as it takes with `fuzz-parser`.
     const fuzz_exe = b.addExecutable(.{

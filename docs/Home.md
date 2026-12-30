@@ -23,6 +23,7 @@ vault. The repository root is the vault; notes live in `docs/`.
 
 - [[Architecture]]: what is built today and the planned pipeline.
 - [[ast-format|Syntax tree format]]: how CPython hands a syntax tree to zpython.
+- [[scopes|Scopes]]: how zpython decides what a name means.
 - [[LLVM]]: the binding to LLVM, and whether to share it with zgo and zrust.
 - [[zjit]]: what the first JIT tier needs from zjit, its gaps, and the changes to propose there.
 - [[zgc]]: how the two memory modes use zgc, the object header, and what zgc lacks for Python.
