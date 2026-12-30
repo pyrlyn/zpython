@@ -24,6 +24,7 @@ vault. The repository root is the vault; notes live in `docs/`.
 - [[Architecture]]: what is built today and the planned pipeline.
 - [[ast-format|Syntax tree format]]: how CPython hands a syntax tree to zpython.
 - [[LLVM]]: the binding to LLVM, and whether to share it with zgo and zrust.
+- [[zjit]]: what the first JIT tier needs from zjit, its gaps, and the changes to propose there.
 - [[Modules]]: what each directory and file of the repository holds.
 - [PLAN.md](../PLAN.md): the design, the decisions, the open questions, the phases and the list
   of tasks. It is the source of truth for the design.

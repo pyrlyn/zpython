@@ -51,6 +51,8 @@ the same.
 | `test-parser` | `zig build test-parser` | compares syntax trees with CPython's, part of `test` |
 | `fuzz-parser` | `zig build fuzz-parser` | reads damaged syntax trees for ten minutes; `-Dfuzz-seconds=30` for less |
 | – | `zig build test-llvm` | runs the tests of the [[LLVM]] binding alone |
+| – | `zig build test-zjit` | runs the tests of what zpython needs from [[zjit]] |
+| – | `zig build bench-zjit` | measures 10,000 small functions in [[zjit]] |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
 | `ci` | `zig build ci` | `fmt-check`, then the build, then `test` |
@@ -77,7 +79,8 @@ described in [[Usage]].
   stderr and exit with code 2;
 - `python3` from `PATH`, which must report the language version `3.15`. CPython is the reference
   for later tests, so the build fails when another version is first on `PATH`;
-- `zig build test-llvm`, the tests of the [[LLVM]] binding.
+- `zig build test-llvm`, the tests of the [[LLVM]] binding;
+- `zig build test-zjit`, the tests of what zpython needs from [[zjit]].
 
 The differential tests against CPython that PLAN.md §9 describes do not exist yet; `test/run/` is
 an empty placeholder.

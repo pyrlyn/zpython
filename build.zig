@@ -141,6 +141,38 @@ pub fn build(b: *std.Build) void {
     differential.step.dependOn(&reference_test.step);
     test_step.dependOn(&differential.step);
 
+    const zjit_test_step = b.step("test-zjit", "Run the tests of what zpython needs from zjit");
+    const zjit_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/codegen/zjit/constructs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "pyrlyn_jit", .module = zjitModule(b, optimize) }},
+    }) });
+    zjit_test_step.dependOn(&b.addRunArtifact(zjit_tests).step);
+    test_step.dependOn(zjit_test_step);
+
+    // The tests build it too, so it cannot fall behind.
+    const zjit_measure = b.addExecutable(.{
+        .name = "zjit-measure",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/codegen/zjit/measure.zig"),
+            .target = target,
+            .optimize = .fast,
+            .imports = &.{.{ .name = "pyrlyn_jit", .module = zjitModule(b, .fast) }},
+        }),
+    });
+    zjit_test_step.dependOn(&zjit_measure.step);
+    const zjit_bench_step = b.step("bench-zjit", "Measure 10,000 small functions in zjit, five times each");
+    const zjit_bench = b.addSystemCommand(&.{
+        "sh", "-c",
+        \\echo memory,shape,build_us,compile_us,install_us,release_us,code_bytes,mapped_bytes,resident_bytes
+        \\for run in 1 2 3 4 5; do for memory in runtime pool; do for shape in small generic; do
+        \\"$0" $memory $shape || exit; done; done; done
+    });
+    zjit_bench.addArtifactArg(zjit_measure);
+    zjit_bench.has_side_effects = true;
+    zjit_bench_step.dependOn(&zjit_bench.step);
+
     // Nothing here links libLLVM: the binding loads the file named below when
     // something needs it.
     const llvm_options = b.addOptions();
@@ -171,6 +203,10 @@ pub fn build(b: *std.Build) void {
     ci_step.dependOn(fmt_check_step);
     ci_step.dependOn(b.getInstallStep());
     ci_step.dependOn(test_step);
+}
+
+fn zjitModule(b: *std.Build, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.dependency("zjit", .{ .target = b.graph.host, .optimize = optimize, .bc2jit = false }).module("pyrlyn_jit");
 }
 
 fn llvmModule(b: *std.Build, root: []const u8, optimize: std.builtin.OptimizeMode, options: *std.Build.Step.Options) *std.Build.Module {

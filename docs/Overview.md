@@ -78,14 +78,14 @@ a decision of §2 in a pull request.
 
 | Project | Relation |
 |---|---|
-| [pyrlyn/zjit](https://github.com/pyrlyn/zjit) | Planned code generator for the first JIT tier. Not Ruby's ZJIT. Not a dependency of the build yet: `build.zig.zon` declares none. |
+| [pyrlyn/zjit](https://github.com/pyrlyn/zjit) | Planned code generator for the first JIT tier. Not Ruby's ZJIT. `build.zig.zon` pins it, and only tests use it today ([[zjit]]). |
 | [pyrlyn/zgc](https://github.com/pyrlyn/zgc) | Planned memory library for both memory modes. Not the Java ZGC. Not a dependency of the build yet. |
 | LLVM | Planned code generator for `zpython build` and for hot code in `zpython run`. It is installed by mise and its version is printed by `zpython version`. The binding exists ([[LLVM]]); the compiler does not use it yet. |
 | [pyrlyn/zgo](https://github.com/pyrlyn/zgo), [pyrlyn/zrust](https://github.com/pyrlyn/zrust) | Sibling compilers that use the same Zig and LLVM versions (D20). The build files follow the structure of zgo's. No code is shared (D18). |
 | [pyrlyn/zjar](https://github.com/pyrlyn/zjar) | Sibling project named in the README. |
 
-Only the spike in [spikes/backends](../spikes/backends) fetches zjit today, as a Zig package
-pinned in its own `zjit_host/build.zig.zon`. It is not part of the product build.
+The spike in [spikes/backends](../spikes/backends) fetches an older zjit, pinned in its own
+`zjit_host/build.zig.zon`. It is not part of the product build.
 
 ## License
 

@@ -39,7 +39,8 @@ flowchart LR
   This is what lets the unit tests call `run` directly with in-memory writers.
 
 The binding to LLVM ([[LLVM]]) exists with its tests, but the compiler does not use it yet, and
-nothing links libLLVM. zjit and zgc are not dependencies of the build. See [[Modules]] for every directory and [[Build]] for the steps.
+nothing links libLLVM. zjit is a dependency of the tests only ([[zjit]]), and zgc is not one yet.
+See [[Modules]] for every directory and [[Build]] for the steps.
 
 ## Planned pipeline
 
