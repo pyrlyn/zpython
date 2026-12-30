@@ -4,6 +4,10 @@
     .fingerprint = 0xc06249000844c1ab, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
+        .zgc = .{
+            .url = "git+https://github.com/pyrlyn/zgc#bb0e4816f2d7b3fcc14aca4cf8c97fa215589f40",
+            .hash = "zgc-0.1.0-qQGyHtgjCACsyGNMHc7EqmQRo30hiUP3LrRK07oK6-Db",
+        },
         .zjit = .{
             .url = "git+https://github.com/pyrlyn/zjit#989e7a0a3192cc2fd117334e571a04d96a42e46a",
             .hash = "zjit-0.4.0-thJb0V6rRgFSE6KDKOIRrDbe0d9CdOeRGp3-JqKOYTLh",

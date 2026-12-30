@@ -193,6 +193,34 @@ pub fn build(b: *std.Build) void {
     llvm_test_step.dependOn(&on_demand.step);
     test_step.dependOn(llvm_test_step);
 
+    const gc_test_step = b.step("test-gc", "Test the object contract with zgc; -Dmemory selects one mode");
+    test_step.dependOn(gc_test_step);
+    const memory = b.option(Memory, "memory", "The memory mode that test-gc runs (default: both)");
+    for (std.enums.values(Memory)) |mode| {
+        if (memory != null and memory != mode) continue;
+        const zgc = b.dependency("zgc", .{ .target = target, .gc = mode.collector(), .leakcheck = true });
+        const options = b.addOptions();
+        options.addOption(bool, "gc", mode == .gc);
+        const module = memoryModule(b, "runtime/memory_test.zig", zgc.module("zgc"), optimize);
+        module.addOptions("options", options);
+        module.linkLibrary(zgc.artifact(b.fmt("gc-{s}", .{mode.collector()})));
+        // The leak check reports on stderr when the program ends, which a run
+        // with addRunArtifact would take for a failure.
+        const run = std.Build.Step.Run.create(b, b.fmt("the object contract in {s} mode", .{@tagName(mode)}));
+        run.addArtifactArg(b.addTest(.{ .name = b.fmt("test-{s}", .{@tagName(mode)}), .root_module = module }));
+        run.expectExitCode(0);
+        run.expectStdErrMatch("outside-trace=0\n");
+        gc_test_step.dependOn(&run.step);
+    }
+
+    const other_zgc = b.addWriteFiles().add("zgc.zig", "pub const api_version: u32 = 2;\n");
+    const version_check = b.addObject(.{
+        .name = "zgc-version-check",
+        .root_module = memoryModule(b, "runtime/memory.zig", b.createModule(.{ .root_source_file = other_zgc }), optimize),
+    });
+    version_check.expect_errors = .{ .contains = "zpython needs ZGC_API_VERSION 1, but the pinned zgc has 2; review runtime/memory.zig and docs/zgc.md" };
+    gc_test_step.dependOn(&version_check.step);
+
     const fmt_step = b.step("fmt", "Format Zig sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
 
@@ -227,4 +255,27 @@ fn llvmLibrary(b: *std.Build) []const u8 {
     if (files.len == 0 or std.mem.findScalar(u8, files, ' ') != null)
         std.process.fatal("zpython needs LLVM as one shared library, but llvm-config names \"{s}\"", .{files});
     return files;
+}
+
+/// The memory modes of PLAN.md, section 8.
+const Memory = enum {
+    gc,
+    arc,
+
+    fn collector(memory: Memory) []const u8 {
+        return switch (memory) {
+            .gc => "perceus",
+            .arc => "rc",
+        };
+    }
+};
+
+fn memoryModule(b: *std.Build, root: []const u8, zgc: *std.Build.Module, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path(root),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "zgc", .module = zgc }},
+    });
 }

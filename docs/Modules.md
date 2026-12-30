@@ -49,10 +49,11 @@ Depends on: Zig's standard library, libc for `dlopen`, and the generated `llvm_o
 
 ## Build: `build.zig`, `build.zig.zon`, `mise.toml`
 
-- [build.zig](../build.zig) defines the executable and the steps `test`, `test-llvm`, `fmt`, `fmt-check` and
-  `ci`. It also holds `python_version`, the version of the Python language that zpython compiles.
+- [build.zig](../build.zig) defines the executable and the steps `test`, `test-llvm`, `test-zjit`,
+  `test-gc`, `fmt`, `fmt-check` and `ci`. It also holds `python_version`, the version of the Python
+  language that zpython compiles.
 - [build.zig.zon](../build.zig.zon) holds the package version (`0.1.0-dev`), the pinned Zig
-  version and an empty dependency list.
+  version and the pinned dependencies.
 - [mise.toml](../mise.toml) pins Zig, LLVM and CPython and maps `mise run build`, `test`, `fmt`
   and `ci` to the steps of `build.zig`.
 
@@ -66,6 +67,15 @@ time and memory. The lowering from MIR comes with T19. See [[zjit]].
 Depends on: Zig's standard library and the `pyrlyn_jit` module of zjit, fetched at the commit in
 [build.zig.zon](../build.zig.zon).
 
+## Memory: `runtime/memory.zig`
+
+Counting, immortal objects, allocation and collection on top of zgc, and the host functions that
+zgc calls. `runtime/memory_test.zig` tests it in both memory modes. No product code uses it yet.
+See [[zgc]].
+
+Depends on: Zig's standard library, libc, the `zgc` module and one of zgc's archives, fetched at the
+commit in [build.zig.zon](../build.zig.zon).
+
 ## Placeholder directories
 
 Each of these holds only `.gitkeep`. The right column is what PLAN.md §10 plans for it.
@@ -76,7 +86,6 @@ Each of these holds only `.gitkeep`. The right column is what PLAN.md §10 plans
 | `src/types/` | inference |
 | `src/jit/` | tiers, stubs, caches, code memory |
 | `src/link/` | AOT driver |
-| `runtime/` | objects, builtins, native modules, memory interface |
 | `lib/` | Python library from CPython, plus overlays |
 | `test/run/` | programs compared with CPython |
 
@@ -113,7 +122,7 @@ that claimed it. A task is closed when its folder has a `done.md` with the evide
 ## Documentation: `docs/`
 
 The notes of this vault, starting from [[Home]]. PLAN.md §10 also places future design documents
-here (`mir.md`, `abi.md`, `memory.md`, `zgc.md` and `spikes/`); they do not exist yet.
+here (`mir.md`, `abi.md`, `memory.md` and `spikes/`); they do not exist yet.
 
 ## CI: `.github/workflows/`
 
