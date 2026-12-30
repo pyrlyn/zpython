@@ -13,7 +13,8 @@ summary of it and does not add to it.
 
 ## What is built today
 
-One executable, `zpython`, from one source file. The build passes three version strings into it
+One executable, `zpython`: a command line and the first part of the frontend, which gets syntax trees
+from CPython ([[ast-format]]). The build passes three version strings into it
 through a generated module named `versions`.
 
 ```mermaid
@@ -23,6 +24,7 @@ flowchart LR
     py["python_version constant<br/>in build.zig"] --> build
     build --> versions["versions module<br/>zpython, llvm, python"]
     versions --> main["src/main.zig"]
+    frontend["src/frontend/<br/>syntax trees"] --> main
     main --> exe["zig-out/bin/zpython"]
 ```
 
@@ -36,13 +38,15 @@ flowchart LR
   two writers and returns the exit code. `main` only sets up stdout and stderr and flushes them.
   This is what lets the unit tests call `run` directly with in-memory writers.
 
-LLVM is installed and its version is recorded, but nothing links against it. zjit is not a
-dependency of the build, and zgc is one of the tests only ([[zgc]]). See [[Modules]] for every directory and [[Build]] for the steps.
+The binding to LLVM ([[LLVM]]) exists with its tests, but the compiler does not use it yet, and
+nothing links libLLVM. zjit and zgc are dependencies of the tests only ([[zjit]], [[zgc]]).
+See [[Modules]] for every directory and [[Build]] for the steps.
 
 ## Planned pipeline
 
 > [!note] Planned, not implemented
-> Everything in this section comes from PLAN.md §3 to §8. None of it exists in code yet.
+> Everything in this section comes from PLAN.md §3 to §8. Of it, only the syntax tree from CPython's
+> `ast` exists in code.
 
 ```mermaid
 flowchart TD

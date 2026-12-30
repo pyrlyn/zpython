@@ -81,6 +81,53 @@ pub fn build(b: *std.Build) void {
     harness_tests.step.dependOn(&reference_test.step);
     test_step.dependOn(&harness_tests.step);
 
+    const parser_test_step = b.step("test-parser", "Compare syntax trees with CPython's over its library");
+    const parser_test = b.addSystemCommand(&.{"python3"});
+    parser_test.setName("syntax trees against CPython");
+    parser_test.addFileArg(b.path("test/parser.py"));
+    parser_test.addArg("--zpython");
+    parser_test.addArtifactArg(exe);
+    // The library belongs to the CPython on PATH.
+    parser_test.has_side_effects = true;
+    parser_test.step.dependOn(&reference_test.step);
+    parser_test_step.dependOn(&parser_test.step);
+    test_step.dependOn(parser_test_step);
+
+    // Damaged trees: a fixed number of them in every test run, and for as
+    // long as it takes with `fuzz-parser`.
+    const fuzz_exe = b.addExecutable(.{
+        .name = "ast_fuzz",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/frontend/ast_fuzz.zig"),
+            .target = target,
+            .optimize = .safe,
+        }),
+    });
+    const fuzz_seconds = b.option(u32, "fuzz-seconds", "How long fuzz-parser runs (default: 600)") orelse 600;
+    const fuzz_test = b.addRunArtifact(fuzz_exe);
+    fuzz_test.addArgs(&.{ "iterations", "200000" });
+    const fuzz = b.addRunArtifact(fuzz_exe);
+    fuzz.addArgs(&.{ "seconds", b.fmt("{d}", .{fuzz_seconds}) });
+    fuzz.has_side_effects = true;
+    for ([_][]const u8{
+        "test/parser/grammar.py",
+        "test/parser/invalid/never_closed.py",
+        "test/run/hello.py",
+        "test/run/uncaught_exception.py",
+    }) |path| {
+        const tree = b.addSystemCommand(&.{ "python3", "-I", "-S" });
+        tree.addFileArg(b.path("src/frontend/ast_export.py"));
+        tree.addArg(python_version);
+        tree.addFileArg(b.path(path));
+        tree.step.dependOn(&reference_test.step);
+        const file = tree.captureStdOut(.{});
+        fuzz_test.addFileArg(file);
+        fuzz.addFileArg(file);
+    }
+    fuzz_test.expectExitCode(0);
+    parser_test_step.dependOn(&fuzz_test.step);
+    b.step("fuzz-parser", "Read damaged syntax trees for ten minutes").dependOn(&fuzz.step);
+
     // Each program in test/run under CPython and under every configuration
     // that this zpython has. The arguments after `--` select programs by name.
     const differential = b.addSystemCommand(&.{"python3"});
@@ -93,6 +140,58 @@ pub fn build(b: *std.Build) void {
     differential.has_side_effects = true;
     differential.step.dependOn(&reference_test.step);
     test_step.dependOn(&differential.step);
+
+    const zjit_test_step = b.step("test-zjit", "Run the tests of what zpython needs from zjit");
+    const zjit_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/codegen/zjit/constructs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "pyrlyn_jit", .module = zjitModule(b, optimize) }},
+    }) });
+    zjit_test_step.dependOn(&b.addRunArtifact(zjit_tests).step);
+    test_step.dependOn(zjit_test_step);
+
+    // The tests build it too, so it cannot fall behind.
+    const zjit_measure = b.addExecutable(.{
+        .name = "zjit-measure",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/codegen/zjit/measure.zig"),
+            .target = target,
+            .optimize = .fast,
+            .imports = &.{.{ .name = "pyrlyn_jit", .module = zjitModule(b, .fast) }},
+        }),
+    });
+    zjit_test_step.dependOn(&zjit_measure.step);
+    const zjit_bench_step = b.step("bench-zjit", "Measure 10,000 small functions in zjit, five times each");
+    const zjit_bench = b.addSystemCommand(&.{
+        "sh", "-c",
+        \\echo memory,shape,build_us,compile_us,install_us,release_us,code_bytes,mapped_bytes,resident_bytes
+        \\for run in 1 2 3 4 5; do for memory in runtime pool; do for shape in small generic; do
+        \\"$0" $memory $shape || exit; done; done; done
+    });
+    zjit_bench.addArtifactArg(zjit_measure);
+    zjit_bench.has_side_effects = true;
+    zjit_bench_step.dependOn(&zjit_bench.step);
+
+    // Nothing here links libLLVM: the binding loads the file named below when
+    // something needs it.
+    const llvm_options = b.addOptions();
+    llvm_options.addOption([]const u8, "library", llvmLibrary(b));
+    llvm_options.addOption([]const u8, "version", llvm_version);
+    llvm_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+
+    const llvm_test_step = b.step("test-llvm", "Run the tests of the LLVM binding");
+    const llvm_tests = b.addTest(.{ .root_module = llvmModule(b, "src/codegen/llvm/binding.zig", optimize, llvm_options) });
+    llvm_test_step.dependOn(&b.addRunArtifact(llvm_tests).step);
+
+    const on_demand = b.addRunArtifact(b.addExecutable(.{
+        .name = "llvm-on-demand",
+        .root_module = llvmModule(b, "src/codegen/llvm/on_demand.zig", optimize, llvm_options),
+    }));
+    on_demand.setName("libLLVM is loaded on demand");
+    on_demand.expectStdOutEqual("before: false\nafter: true\n");
+    llvm_test_step.dependOn(&on_demand.step);
+    test_step.dependOn(llvm_test_step);
 
     const gc_test_step = b.step("test-gc", "Test the object contract with zgc; -Dmemory selects one mode");
     test_step.dependOn(gc_test_step);
@@ -132,6 +231,30 @@ pub fn build(b: *std.Build) void {
     ci_step.dependOn(fmt_check_step);
     ci_step.dependOn(b.getInstallStep());
     ci_step.dependOn(test_step);
+}
+
+fn zjitModule(b: *std.Build, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.dependency("zjit", .{ .target = b.graph.host, .optimize = optimize, .bc2jit = false }).module("pyrlyn_jit");
+}
+
+fn llvmModule(b: *std.Build, root: []const u8, optimize: std.builtin.OptimizeMode, options: *std.Build.Step.Options) *std.Build.Module {
+    const module = b.createModule(.{
+        .root_source_file = b.path(root),
+        .target = b.graph.host,
+        .optimize = optimize,
+        // dlopen, which also loads the libraries that libLLVM needs.
+        .link_libc = true,
+    });
+    module.addOptions("llvm_options", options);
+    return module;
+}
+
+/// The path of the shared libLLVM that `llvm-config` describes.
+fn llvmLibrary(b: *std.Build) []const u8 {
+    const files = std.mem.trim(u8, b.run(&.{ "llvm-config", "--link-shared", "--libfiles" }), " \r\n");
+    if (files.len == 0 or std.mem.findScalar(u8, files, ' ') != null)
+        std.process.fatal("zpython needs LLVM as one shared library, but llvm-config names \"{s}\"", .{files});
+    return files;
 }
 
 /// The memory modes of PLAN.md, section 8.

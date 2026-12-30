@@ -17,7 +17,7 @@ tags:
 | Tool | Version | Used for |
 |---|---|---|
 | Zig | 0.17.1 | compiles zpython and runs the build |
-| LLVM | 22.1.8, as the conda-forge package `llvmdev` | planned code generator; today only its version is read |
+| LLVM | 22.1.8, as the conda-forge package `llvmdev` | planned code generator; [[LLVM]] binds it, and only the tests use it today |
 | CPython | 3.15.3 | the reference that tests compare with |
 
 [toolchain.md](../toolchain.md) is the reference for the versions: where each one is written and
@@ -26,7 +26,7 @@ the owner's decision.
 
 > [!warning] The build checks its tools
 > `build.zig` fails at compile time with any Zig other than the pinned one. It also runs
-> `llvm-config --version` when it is configured, so `llvm-config` must be on `PATH`; mise puts it
+> `llvm-config` when it is configured, for the version and the path of libLLVM, so `llvm-config` must be on `PATH`; mise puts it
 > there.
 
 ## Commands
@@ -35,6 +35,8 @@ the owner's decision.
 mise install     # the pinned tools
 mise run build   # zig-out/bin/zpython
 mise run test    # all tests
+mise run test-parser   # syntax trees against CPython, part of `test`
+mise run fuzz-parser   # damaged syntax trees for ten minutes
 mise run fmt     # format Zig sources in place
 mise run ci      # what CI runs: formatting check, build, tests
 ```
@@ -46,6 +48,11 @@ the same.
 |---|---|---|
 | `build` | `zig build` | builds and installs `zig-out/bin/zpython` |
 | `test` | `zig build test` | runs all tests |
+| `test-parser` | `zig build test-parser` | compares syntax trees with CPython's, part of `test` |
+| `fuzz-parser` | `zig build fuzz-parser` | reads damaged syntax trees for ten minutes; `-Dfuzz-seconds=30` for less |
+| – | `zig build test-llvm` | runs the tests of the [[LLVM]] binding alone |
+| – | `zig build test-zjit` | runs the tests of what zpython needs from [[zjit]] |
+| – | `zig build bench-zjit` | measures 10,000 small functions in [[zjit]] |
 | – | `zig build test-gc` | tests the object contract with [[zgc]] in both memory modes; `-Dmemory=gc` or `-Dmemory=arc` in one |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
@@ -60,14 +67,21 @@ described in [[Usage]].
 
 `zig build test` runs these checks:
 
-- the unit tests in [src/main.zig](../src/main.zig): help, a missing command, the version output,
-  an unknown command and an extra argument;
+- the unit tests of `zpython`: the command line, the reader of syntax trees and their dump;
+- [test/parser.py](../test/parser.py), which compares `zpython ast` with CPython's `ast.dump` over
+  CPython's library, over a file with every node class, and over generated files with every
+  character and 40,000 numbers, and its errors with CPython's over the files of
+  `test/parser/invalid`. It fails if a node class is in none of the files;
+- 200,000 damaged syntax trees ([src/frontend/ast_fuzz.zig](../src/frontend/ast_fuzz.zig)), the same
+  ones each time;
 - `zpython version`, run from the built executable, with its output compared to the versions the
   build knows;
 - `zpython frob`, run from the built executable, which must print the unknown-command message to
   stderr and exit with code 2;
 - `python3` from `PATH`, which must report the language version `3.15`. CPython is the reference
   for later tests, so the build fails when another version is first on `PATH`;
+- `zig build test-llvm`, the tests of the [[LLVM]] binding;
+- `zig build test-zjit`, the tests of what zpython needs from [[zjit]];
 - `zig build test-gc`, the object contract in both memory modes ([[zgc]]).
 
 The differential tests against CPython that PLAN.md §9 describes do not exist yet; `test/run/` is
