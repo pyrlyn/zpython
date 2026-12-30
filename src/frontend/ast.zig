@@ -168,6 +168,10 @@ pub const Stmt = struct {
         /// How many dots stand before the module.
         level: u32,
         is_lazy: bool,
+
+        pub fn isFuture(import: ImportFrom) bool {
+            return import.level == 0 and std.mem.eql(u8, import.module orelse "", "__future__");
+        }
     };
 
     pub const Names = struct {

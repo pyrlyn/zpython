@@ -30,10 +30,7 @@ pub fn parse(arena: Allocator, file: []const u8) Allocator.Error!ast.Result {
         .source => |decoded| decoded,
         .failure => |failure| return .{ .failure = failure },
     };
-    const tokens = switch (try tokenizer.tokenize(arena, decoded.text, decoded.invalid)) {
-        .tokens => |tokens| tokens,
-        .failure => |failure| return .{ .failure = failure },
-    };
+    const tokens = try tokenizer.tokenize(arena, decoded.text, decoded.invalid);
     var parser: Parser = .{ .arena = arena, .text = decoded.text, .tokens = tokens };
     return parser.run();
 }
@@ -47,73 +44,120 @@ const Parser = struct {
     at: u32 = 0,
     /// The last token that anything looked at.
     furthest: u32 = 0,
-    /// Set in the second run.
+    second: bool = false,
+    /// Whether to look for mistakes. Only the second run does.
     diagnose: bool = false,
     /// Set as soon as the error is known. Nothing may try an alternative then.
     failure: ?ast.Failure = null,
+    /// `from __future__ import barry_as_FLUFL`: `<>` instead of `!=`.
+    barry: bool = false,
+    /// What a run found at a token, so that nothing reads nested brackets twice
+    /// at each level. As in CPython, a rule that did not match a token without
+    /// a look for mistakes never looks for them there.
+    memo: std.AutoHashMapUnmanaged(Memo, struct { result: ?*const Expr, end: u32 }) = .empty,
     /// Nested constructs around the current place that the tokenizer does not limit.
     depth: u32 = 0,
+
+    const Memo = struct { rule: enum { strings, primary, factor, inversion, conjunction, disjunction, expression, star_expression, named_mistake }, at: u32 };
+
+    /// `rule`, unless it already ran at this token.
+    fn remember(self: *Parser, comptime rule: fn (*Parser) Error!*const Expr, name_: @FieldType(Memo, "rule")) Error!*const Expr {
+        const key: Memo = .{ .rule = name_, .at = self.at };
+        if (self.memo.get(key)) |known| {
+            if (known.result != null) self.at = known.end;
+            return known.result orelse error.Syntax;
+        }
+        const result = rule(self) catch |failure| {
+            if (failure == error.Syntax and self.failure == null) try self.memo.put(self.arena, key, .{ .result = null, .end = 0 });
+            return failure;
+        };
+        try self.memo.put(self.arena, key, .{ .result = result, .end = self.at });
+        return result;
+    }
 
     fn run(self: *Parser) Allocator.Error!ast.Result {
         if (self.module()) |module_| {
             if (tooDeep(module_)) |position| {
                 return .{ .failure = tooDeepFailure(position.lineno, self.characters(position)) };
             }
-            return .{ .module = module_ };
+            try self.checkFeatures(module_.body);
+            return if (self.failure) |failure| .{ .failure = failure } else .{ .module = module_ };
         } else |failure| switch (failure) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Syntax => {},
         }
         const last = self.furthest;
-        if (self.failure == null) {
-            self.at = 0;
-            self.depth = 0;
-            self.diagnose = true;
-            _ = self.module() catch |failure| switch (failure) {
-                error.OutOfMemory => return error.OutOfMemory,
-                error.Syntax => {},
-            };
-        }
-        return .{ .failure = self.failure orelse self.generic(last) };
+        const first_failure = self.failure;
+        self.at = 0;
+        self.depth = 0;
+        self.failure = null;
+        self.memo.clearRetainingCapacity();
+        self.second = true;
+        self.diagnose = true;
+        _ = self.module() catch |failure| switch (failure) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Syntax => {},
+        };
+        return .{ .failure = self.failure orelse first_failure orelse self.generic(last) };
+    }
+
+    /// Fails if an import from `__future__` in front of all other code has no
+    /// feature of Python.
+    fn checkFeatures(self: *Parser, body: []const Stmt) Allocator.Error!void {
+        const features = [_][]const u8{
+            "nested_scopes",    "generators",     "division",       "absolute_import", "with_statement", "print_function",
+            "unicode_literals", "barry_as_FLUFL", "generator_stop", "annotations",
+        };
+        for (body, 0..) |stmt, i| switch (stmt.kind) {
+            .Expr => |docstring| if (i != 0 or docstring.value.kind != .Constant or docstring.value.kind.Constant.value != .str) return,
+            .ImportFrom => |import| {
+                if (!import.isFuture()) return;
+                for (import.names) |alias_| {
+                    for (features) |feature| {
+                        if (std.mem.eql(u8, alias_.name, feature)) break;
+                    } else {
+                        const message = if (std.mem.eql(u8, alias_.name, "braces"))
+                            "not a chance"
+                        else
+                            try std.fmt.allocPrint(self.arena, "future feature {s} is not defined", .{alias_.name});
+                        const position = alias_.position;
+                        self.failure = .{ .type = "SyntaxError", .message = message, .line = position.lineno, .column = self.characters(position) };
+                        return;
+                    }
+                }
+            },
+            else => return,
+        };
     }
 
     /// The error if no check knows a better one.
     fn generic(self: *Parser, last: u32) ast.Failure {
-        const list = self.tokens.list;
-        if (self.tokens.unclosed) |open| {
-            // The rest of the file is inside of the bracket, so it is the
-            // mistake unless the parser failed in front of it.
-            if (last >= list.len or list[last].line > open.line) return self.unclosed(open);
-        }
-        const token_ = list[last];
-        return switch (token_.kind) {
-            .indent => .{ .type = "IndentationError", .message = "unexpected indent", .line = token_.line, .column = 1 },
-            .dedent => .{ .type = "IndentationError", .message = "unexpected unindent", .line = token_.line, .column = 1 },
-            else => .{ .type = "SyntaxError", .message = "invalid syntax", .line = token_.line, .column = self.columnOf(token_) },
+        const place = self.placeOf(last);
+        const message = switch (self.tokens.list[last].kind) {
+            .indent => "unexpected indent",
+            .dedent => "unexpected unindent",
+            else => return self.early() orelse .{ .type = "SyntaxError", .message = "invalid syntax", .line = place.line, .column = place.column },
         };
+        const seen = self.placeOf(self.furthest);
+        return .{ .type = "IndentationError", .message = message, .line = seen.line, .column = seen.column };
     }
 
-    fn unclosed(self: *Parser, open: tokenizer.Open) ast.Failure {
-        const start = if (std.mem.findScalarLast(u8, self.text[0..open.start], '\n')) |newline| newline + 1 else 0;
-        return .{
-            .type = "SyntaxError",
-            .message = switch (open.character) {
-                '(' => "'(' was never closed",
-                '[' => "'[' was never closed",
-                else => "'{' was never closed",
-            },
-            .line = open.line,
-            .column = tokenizer.countCharacters(self.text[start..open.start]) + 1,
-        };
+    /// What the tokenizer found behind the parser's error if that comes first.
+    fn early(self: *Parser) ?ast.Failure {
+        const stop = self.tokens.stop orelse return null;
+        const error_ = stop.early orelse return null;
+        return if (self.tokens.list[self.furthest].line > error_.line) error_.failure else null;
     }
 
     // The tokens.
 
     fn peek(self: *Parser, distance: u32) Kind {
-        const index = self.at + distance;
+        // Nothing takes an `end` or a `stop`, so only a look ahead goes behind it.
+        const index = @min(self.at + distance, self.tokens.list.len - 1);
         self.furthest = @max(self.furthest, index);
-        // Without an `end` the source ends inside of brackets.
-        return if (index < self.tokens.list.len) self.tokens.list[index].kind else .end;
+        const kind = self.tokens.list[index].kind;
+        if (kind == .stop and self.failure == null) self.failure = self.tokens.stop.?.failure;
+        return kind;
     }
 
     fn is(self: *Parser, kind: Kind) bool {
@@ -121,7 +165,7 @@ const Parser = struct {
     }
 
     fn token(self: *Parser) Token {
-        return self.tokens.list[@min(self.at, self.tokens.list.len - 1)];
+        return self.tokens.list[self.at];
     }
 
     fn previous(self: *Parser) Token {
@@ -191,11 +235,8 @@ const Parser = struct {
     // Errors.
 
     fn raise(self: *Parser, class: []const u8, line: u32, column: u32, comptime message: []const u8, arguments: anytype) Error {
-        self.failure = .{ .type = class, .message = try std.fmt.allocPrint(self.arena, message, arguments), .line = line, .column = column };
-        // A bracket that nothing closes comes first if the parser is behind it.
-        if (self.tokens.unclosed) |open| {
-            const seen = self.tokens.list[@min(self.furthest, self.tokens.list.len - 1)];
-            if (seen.line > open.line) self.failure = self.unclosed(open);
+        if (self.failure == null) {
+            self.failure = self.early() orelse .{ .type = class, .message = try std.fmt.allocPrint(self.arena, message, arguments), .line = line, .column = column };
         }
         return error.Syntax;
     }
@@ -208,21 +249,62 @@ const Parser = struct {
         return self.raise("SyntaxError", item.position.lineno, self.characters(item.position), message, arguments);
     }
 
-    /// Runs `rule` in the second run to see whether it matches. Its own
-    /// mistakes do not count.
+    /// An error whose place is the last token that anything looked at.
+    fn failLast(self: *Parser, comptime message: []const u8, arguments: anytype) Error {
+        const place = self.lastPlace();
+        return self.raise("SyntaxError", place.line, place.column, message, arguments);
+    }
+
+    fn lastPlace(self: *Parser) Place {
+        const last = self.tokens.list[self.furthest];
+        return if (last.kind == .end) .{ .line = last.line, .column = self.columnOf(last) } else self.placeOf(self.furthest);
+    }
+
+    const Place = struct { line: u32, column: u32 };
+
+    /// Where CPython sees a token, which is odd for those without text.
+    fn placeOf(self: *Parser, index: u32) Place {
+        const list = self.tokens.list;
+        const token_ = list[index];
+        switch (token_.kind) {
+            .end => return .{ .line = token_.line, .column = 0 },
+            .indent, .dedent => {
+                var next = index + 1;
+                while (list[next].kind == .dedent) next += 1;
+                const column = self.columnOf(list[next]);
+                return .{ .line = list[next].line, .column = if (list[next].kind == .end) column else column - 1 };
+            },
+            else => return .{ .line = token_.line, .column = self.columnOf(token_) },
+        }
+    }
+
+    /// Runs `rule` in the second run to see whether it matches.
     fn matches(self: *Parser, comptime rule: anytype) Error!?@typeInfo(@TypeOf(rule(self))).error_union.payload {
         const start = self.at;
+        const result = rule(self) catch |failure| {
+            if (failure != error.Syntax or self.failure != null) return failure;
+            self.at = start;
+            return null;
+        };
+        return if (self.failure == null) result else error.Syntax;
+    }
+
+    /// The operand that `rule` finds behind an operator. The second run goes on
+    /// in front of the operator if there is none, as CPython does.
+    fn following(self: *Parser, comptime rule: fn (*Parser) Error!*const Expr) Error!?*const Expr {
+        if (!self.second) return try rule(self);
+        const start = self.at;
+        const result = try self.matches(rule);
+        if (result == null) self.at = start - 1;
+        return result;
+    }
+
+    /// `matches` without a look for mistakes in it.
+    fn matchesPlain(self: *Parser, comptime rule: anytype) Error!?@typeInfo(@TypeOf(rule(self))).error_union.payload {
         const diagnose = self.diagnose;
         self.diagnose = false;
         defer self.diagnose = diagnose;
-        return rule(self) catch |failure| switch (failure) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.Syntax => {
-                if (self.failure != null) return failure;
-                self.at = start;
-                return null;
-            },
-        };
+        return self.matches(rule);
     }
 
     // Nesting.
@@ -231,7 +313,7 @@ const Parser = struct {
         self.depth += 1;
         if (self.depth > max_depth) {
             const place = self.token();
-            self.failure = tooDeepFailure(place.line, self.columnOf(place));
+            if (self.failure == null) self.failure = tooDeepFailure(place.line, self.columnOf(place));
             return error.Syntax;
         }
     }
@@ -257,8 +339,6 @@ const Parser = struct {
     fn module(self: *Parser) Error!ast.Module {
         var body: std.ArrayList(Stmt) = .empty;
         while (!self.is(.end)) try self.statement(&body);
-        // The end inside of brackets is none.
-        if (self.tokens.unclosed != null) return error.Syntax;
         return .{ .body = body.items };
     }
 
@@ -285,34 +365,24 @@ const Parser = struct {
             },
             else => {
                 if (self.isWord(0, "match")) {
-                    if (try self.matchStatement()) |match| return body.append(self.arena, .{ .position = self.blockPosition(start, match.cases[match.cases.len - 1].body), .kind = .{ .Match = match } });
+                    if (try self.matchStatement()) |match| return body.append(self.arena, .{ .position = self.blockPosition(start), .kind = .{ .Match = match } });
                 }
                 return self.simpleStatements(body);
             },
         };
-        try body.append(self.arena, .{ .position = self.compoundPosition(start, kind), .kind = kind });
+        try body.append(self.arena, .{ .position = self.blockPosition(start), .kind = kind });
     }
 
-    /// A compound statement ends with its last block and not with the
-    /// dedent behind it.
-    fn blockPosition(_: *Parser, start: Token, body: []const Stmt) ast.Position {
-        const end = body[body.len - 1].position;
-        return .{ .lineno = start.line, .col_offset = start.column, .end_lineno = end.end_lineno, .end_col_offset = end.end_col_offset };
-    }
-
-    fn compoundPosition(self: *Parser, start: Token, kind: Stmt.Kind) ast.Position {
-        return self.blockPosition(start, switch (kind) {
-            .If => |s| if (s.@"orelse".len != 0) s.@"orelse" else s.body,
-            .While => |s| if (s.@"orelse".len != 0) s.@"orelse" else s.body,
-            .For, .AsyncFor => |s| if (s.@"orelse".len != 0) s.@"orelse" else s.body,
-            .With, .AsyncWith => |s| s.body,
-            .Try, .TryStar => |s| if (s.finalbody.len != 0)
-                s.finalbody
-            else if (s.@"orelse".len != 0)
-                s.@"orelse"
-            else if (s.handlers.len != 0) s.handlers[s.handlers.len - 1].body else s.body,
-            else => unreachable,
-        });
+    /// A compound statement ends with the last token that has text, which can
+    /// be a semicolon.
+    fn blockPosition(self: *Parser, start: Token) ast.Position {
+        var last = self.at - 1;
+        while (switch (self.tokens.list[last].kind) {
+            .newline, .dedent => true,
+            else => false,
+        }) last -= 1;
+        const end = self.tokens.list[last];
+        return .{ .lineno = start.line, .col_offset = start.column, .end_lineno = end.end_line, .end_col_offset = end.end_column };
     }
 
     fn simpleStatements(self: *Parser, body: *std.ArrayList(Stmt)) Error!void {
@@ -336,10 +406,19 @@ const Parser = struct {
             },
             .import, .from => return self.importStatement(false),
             .raise => {
+                const start = self.token();
                 self.at += 1;
-                if (!self.startsExpression()) return .{ .Raise = .{ .exc = null, .cause = null } };
+                if (!self.startsExpression()) {
+                    if (self.diagnose and self.is(.from)) return self.failAt(start, "did you forget an expression between 'raise' and 'from'?", .{});
+                    return .{ .Raise = .{ .exc = null, .cause = null } };
+                }
                 const raised = try self.expression();
-                return .{ .Raise = .{ .exc = raised, .cause = if (self.accept(.from)) try self.expression() else null } };
+                if (!self.accept(.from)) return .{ .Raise = .{ .exc = raised, .cause = null } };
+                const cause = try self.following(expression) orelse {
+                    if (self.diagnose) return self.failAt(self.token(), "did you forget an expression after 'from'?", .{});
+                    return error.Syntax;
+                };
+                return .{ .Raise = .{ .exc = raised, .cause = cause } };
             },
             .pass => {
                 self.at += 1;
@@ -374,10 +453,13 @@ const Parser = struct {
     }
 
     fn assertExpression(self: *Parser) Error!*const Expr {
-        const start = self.at;
         const result = try self.expression();
-        if (self.diagnose) try self.checkAssignment(start, result.*);
-        return result;
+        if (!self.diagnose or !self.is(.@"=") and !self.is(.@":=")) return result;
+        const operator = self.token();
+        self.at += 1;
+        if (try self.matches(expression) == null) return error.Syntax;
+        if (operator.kind == .@":=") return self.failOn(result.*, "cannot use named expression without parentheses here", .{});
+        return self.failOn(result.*, "cannot assign to {s} here. Maybe you meant '==' instead of '='?", .{describe(result.*)});
     }
 
     fn names(self: *Parser) Error!Stmt.Names {
@@ -400,40 +482,36 @@ const Parser = struct {
 
     fn deleteStatement(self: *Parser) Error!Stmt.Kind {
         self.at += 1;
-        const start = self.token();
-        const all = try self.starExpressions();
-        if (!self.is(.@";") and !self.is(.newline)) return error.Syntax;
-        // Parentheses make it one target.
-        if (all.kind == .Tuple and !(start.kind == .@"(" and samePlace(all.position, self.from(start)) and self.closes(start))) {
-            const targets = try self.arena.alloc(Expr, all.kind.Tuple.elts.len);
-            for (targets, all.kind.Tuple.elts) |*target, item| target.* = try self.asTarget(item, .Del);
-            return .{ .Delete = .{ .targets = targets } };
-        }
-        return .{ .Delete = .{ .targets = try self.arena.dupe(Expr, &.{try self.asTarget(all.*, .Del)}) } };
+        const start = self.at;
+        if (self.deleteTargets()) |targets| {
+            if (self.is(.@";") or self.is(.newline)) return .{ .Delete = .{ .targets = targets } };
+        } else |failure| if (failure != error.Syntax or self.failure != null) return failure;
+        self.at = start;
+        if (self.diagnose) try self.checkTarget((try self.starExpressions()).*, .delete);
+        return error.Syntax;
     }
 
-    /// Whether the bracket at `open` closes with the previous token.
-    fn closes(self: *Parser, open: Token) bool {
-        var index = self.at - 1;
-        if (self.tokens.list[index].kind != .@")") return false;
-        while (self.tokens.list[index].start > open.start) {
-            index -= 1;
-            // Something in between is outside of it.
-            if (self.tokens.list[index].level < open.level) return false;
+    fn deleteTargets(self: *Parser) Error![]const Expr {
+        var targets: std.ArrayList(Expr) = .empty;
+        while (true) {
+            try targets.append(self.arena, try self.asTarget((try self.primary()).*, .Del));
+            if (!self.accept(.@",") or !self.startsExpression()) return targets.items;
         }
-        return true;
     }
+
 
     fn samePlace(a: ast.Position, b: ast.Position) bool {
         return a.lineno == b.lineno and a.col_offset == b.col_offset and a.end_lineno == b.end_lineno and a.end_col_offset == b.end_col_offset;
     }
 
     fn importStatement(self: *Parser, lazy: bool) Error!Stmt.Kind {
+        const first_token = if (lazy) self.previous() else self.token();
         if (self.accept(.import)) {
             if (self.diagnose and self.is(.newline)) {
                 return self.failAt(self.token(), "Expected one or more names after 'import'", .{});
             }
             var list: std.ArrayList(ast.Alias) = .empty;
+            const import = self.previous();
             while (true) {
                 const start = self.token();
                 const path = try self.dottedName();
@@ -442,7 +520,7 @@ const Parser = struct {
                 if (!self.accept(.@",")) break;
             }
             if (self.diagnose and self.is(.from) and self.peek(1) == .name) {
-                return self.failAt(self.token(), "Did you mean to use 'from ... import ...' instead?", .{});
+                return self.failAt(import, "Did you mean to use 'from ... import ...' instead?", .{});
             }
             return .{ .Import = .{ .names = list.items, .is_lazy = lazy } };
         }
@@ -452,6 +530,11 @@ const Parser = struct {
             if (self.accept(.@".")) level += 1 else if (self.accept(.@"...")) level += 3 else break;
         }
         const path = if (level == 0 or !self.is(.import)) try self.dottedName() else null;
+        if (self.diagnose and self.isWord(0, "lazy") and self.peek(1) == .import) {
+            return self.failAt(self.token(), "use 'lazy from ... ' instead of 'from ... lazy import'", .{});
+        }
+        const future = level == 0 and std.mem.eql(u8, path.?, "__future__");
+        if (lazy and future) return self.raise("SyntaxError", first_token.line, self.columnOf(first_token), "lazy from __future__ import is not allowed", .{});
         try self.expect(.import);
         var list: std.ArrayList(ast.Alias) = .empty;
         const start = self.token();
@@ -466,11 +549,12 @@ const Parser = struct {
                 const first = self.token();
                 const imported = try self.name();
                 const as = try self.alias(true);
+                if (future and std.mem.eql(u8, imported, "barry_as_FLUFL")) self.barry = true;
                 try list.append(self.arena, .{ .position = self.from(first), .name = imported, .asname = as });
                 if (!self.accept(.@",")) break;
                 if (parenthesized and self.is(.@")")) break;
                 if (self.diagnose and !parenthesized and self.is(.newline)) {
-                    return self.failAt(self.token(), "trailing comma not allowed without surrounding parentheses", .{});
+                    return self.failLast("trailing comma not allowed without surrounding parentheses", .{});
                 }
             }
             if (parenthesized) try self.expect(.@")");
@@ -506,64 +590,153 @@ const Parser = struct {
 
     /// An assignment of some kind, or an expression.
     fn expressionStatement(self: *Parser) Error!Stmt.Kind {
+        if (self.second) return self.checkedExpressionStatement();
         const start = self.token();
-        const start_index = self.at;
-        const first = if (self.is(.yield)) try self.yieldExpression() else try self.starExpressions();
-        switch (self.peek(0)) {
-            .@":" => {
-                const parenthesized = start.kind == .@"(" and first.position.col_offset != start.column or first.position.lineno != start.line;
-                const simple = first.kind == .Name and !parenthesized;
-                switch (first.kind) {
-                    .Name, .Attribute, .Subscript => {},
-                    else => {
-                        if (!self.diagnose) return error.Syntax;
-                        self.at += 1;
-                        if (try self.matches(expression) == null) return error.Syntax;
-                        return switch (first.kind) {
-                            .List, .Tuple => self.failOn(first.*, "only single target (not {s}) can be annotated", .{describe(first.*)}),
-                            else => self.failOn(first.*, "illegal target for annotation", .{}),
-                        };
-                    },
-                }
-                self.at += 1;
-                const annotation = try self.expression();
-                return .{ .AnnAssign = .{
-                    .target = try self.create(try self.asTarget(first.*, .Store)),
-                    .annotation = annotation,
-                    .value = if (self.accept(.@"=")) try self.annotatedValue() else null,
-                    .simple = simple,
-                } };
-            },
-            .@"=" => {
-                var targets: std.ArrayList(Expr) = .empty;
-                var value = first;
-                while (self.is(.@"=")) {
-                    if (self.diagnose) try self.checkAssignment(start_index, value.*);
-                    if (value.kind == .Yield or value.kind == .YieldFrom) {
-                        if (!self.diagnose) return error.Syntax;
-                        return self.failOn(value.*, "assignment to yield expression not possible", .{});
-                    }
-                    try targets.append(self.arena, try self.asTarget(value.*, .Store));
-                    self.at += 1;
-                    value = try self.annotatedValue();
-                }
-                return .{ .Assign = .{ .targets = targets.items, .value = value } };
-            },
-            else => |kind| if (augmented(kind)) |operator| {
-                switch (first.kind) {
-                    .Name, .Attribute, .Subscript => {},
-                    else => {
-                        if (!self.diagnose) return error.Syntax;
-                        self.at += 1;
-                        if (try self.matches(annotatedValue) == null) return error.Syntax;
-                        return self.failOn(first.*, "'{s}' is an illegal expression for augmented assignment", .{describe(first.*)});
-                    },
-                }
-                self.at += 1;
-                return .{ .AugAssign = .{ .target = try self.create(try self.asTarget(first.*, .Store)), .op = operator, .value = try self.annotatedValue() } };
-            },
+        const first = try self.annotatedValue();
+        if (self.accept(.@":")) return self.annotatedAssignment(start, first.*);
+        if (augmented(self.peek(0))) |operator| {
+            self.at += 1;
+            if (!isSingle(first.*)) return error.Syntax;
+            return .{ .AugAssign = .{ .target = try self.create(try self.asTarget(first.*, .Store)), .op = operator, .value = try self.annotatedValue() } };
         }
-        return .{ .Expr = .{ .value = first } };
+        if (!self.is(.@"=")) return .{ .Expr = .{ .value = first } };
+        var targets: std.ArrayList(Expr) = .empty;
+        var value = first;
+        while (self.accept(.@"=")) {
+            try targets.append(self.arena, try self.asTarget(value.*, .Store));
+            value = try self.annotatedValue();
+        }
+        return .{ .Assign = .{ .targets = targets.items, .value = value } };
+    }
+
+    fn isSingle(item: Expr) bool {
+        return item.kind == .Name or item.kind == .Attribute or item.kind == .Subscript;
+    }
+
+    /// `target: annotation`, from behind the colon.
+    fn annotatedAssignment(self: *Parser, start: Token, target: Expr) Error!Stmt.Kind {
+        if (!isSingle(target)) return error.Syntax;
+        const annotation = try self.expression();
+        return .{ .AnnAssign = .{
+            .target = try self.create(try self.asTarget(target, .Store)),
+            .annotation = annotation,
+            .value = if (self.accept(.@"=")) try self.following(annotatedValue) else null,
+            .simple = target.kind == .Name and start.kind != .@"(",
+        } };
+    }
+
+    /// `expressionStatement` in the order in which CPython tries the kinds.
+    fn checkedExpressionStatement(self: *Parser) Error!Stmt.Kind {
+        const start = self.token();
+        const first = self.at;
+        if (try self.matches(targetList)) |target| {
+            if (self.accept(.@":")) {
+                if (self.annotatedAssignment(start, target.*)) |statement_| return statement_ else |failure| {
+                    if (failure != error.Syntax or self.failure != null) return failure;
+                }
+            }
+        }
+        self.at = first;
+        const targets = try self.equalTargets();
+        if (targets.len != 0) {
+            if (try self.matches(annotatedValue)) |value| {
+                if (!self.is(.@"=")) return .{ .Assign = .{ .targets = targets, .value = value } };
+            }
+        }
+        self.at = first;
+        const target = try self.matches(targetList);
+        const operator = if (target != null and isSingle(target.?.*)) augmented(self.peek(0)) else null;
+        if (operator) |found| {
+            self.at += 1;
+            if (try self.matches(annotatedValue)) |value| return .{ .AugAssign = .{ .target = target.?, .op = found, .value = value } };
+        } else if (self.diagnose) {
+            self.at = first;
+            try self.checkAssignment();
+        }
+        self.at = first;
+        return .{ .Expr = .{ .value = try self.annotatedValue() } };
+    }
+
+    /// Each `target =` at this place.
+    fn equalTargets(self: *Parser) Error![]const Expr {
+        var targets: std.ArrayList(Expr) = .empty;
+        while (true) {
+            const before = self.at;
+            if (try self.matches(targetList)) |target| {
+                if (self.accept(.@"=")) {
+                    try targets.append(self.arena, target.*);
+                    continue;
+                }
+            }
+            self.at = before;
+            return targets.items;
+        }
+    }
+
+    /// One target or a few with commas.
+    fn targetList(self: *Parser) Error!*const Expr {
+        const start = self.token();
+        const items = try self.gather(Expr, starTarget);
+        if (items.len == 0) return error.Syntax;
+        if (!self.accept(.@",") and items.len == 1) return &items[0];
+        return self.expr(self.from(start), .{ .Tuple = .{ .elts = items, .ctx = .Store } });
+    }
+
+    fn starTarget(self: *Parser) Error!*const Expr {
+        const item = if (self.is(.@"*") and self.peek(1) != .@"*") try self.starred(starTarget) orelse unreachable else try self.primary();
+        const diagnose = self.diagnose;
+        self.diagnose = false;
+        defer self.diagnose = diagnose;
+        return self.create(try self.asTarget(item.*, .Store));
+    }
+
+    /// Mistakes in a statement that is no assignment.
+    fn checkAssignment(self: *Parser) Error!void {
+        const start = self.at;
+        const only_single = "only single target (not {s}) can be annotated";
+        if (self.is(.@"(") or self.is(.@"[")) {
+            if (try self.matches(atom)) |item| if (item.kind == .List or item.kind == .Tuple) {
+                if (self.accept(.@":") and try self.matches(expression) != null) return self.failOn(item.*, only_single, .{describe(item.*)});
+            };
+        }
+        self.at = start;
+        if (try self.matches(starNamedExpression)) |item| if (self.accept(.@",")) {
+            while ((try self.gather(Expr, starNamedExpression)).len != 0) _ = self.accept(.@",");
+            if (self.accept(.@":") and try self.matches(expression) != null) return self.failOn(item.*, only_single, .{"tuple"});
+        };
+        self.at = start;
+        if (try self.matches(expression)) |item| {
+            if (self.accept(.@":") and try self.matches(expression) != null) return self.failOn(item.*, "illegal target for annotation", .{});
+        }
+        self.at = start;
+        _ = try self.equalTargets();
+        const value_start = self.at;
+        if (try self.matches(starExpressions)) |value| if (self.is(.@"=")) try self.checkTarget(value.*, .assign);
+        self.at = value_start;
+        if (self.is(.yield)) if (try self.matches(yieldExpression)) |value| if (self.is(.@"=")) {
+            return self.failOn(value.*, "assignment to yield expression not possible", .{});
+        };
+        self.at = start;
+        if (try self.matches(starExpressions)) |value| if (augmented(self.peek(0)) != null) {
+            self.at += 1;
+            if (try self.matches(annotatedValue) != null) return self.failOn(value.*, "'{s}' is an illegal expression for augmented assignment", .{describe(value.*)});
+        };
+    }
+
+    /// Fails if a part of `item` can be no target.
+    fn checkTarget(self: *Parser, item: Expr, use: enum { assign, loop, delete }) Error!void {
+        switch (item.kind) {
+            .Name, .Attribute, .Subscript => return,
+            .List, .Tuple => |list| {
+                for (list.elts) |part| try self.checkTarget(part, use);
+                return;
+            },
+            .Starred => |starred_| if (use != .delete) return self.checkTarget(starred_.value.*, use),
+            // `for a in b` can be read as a comparison.
+            .Compare => |compare| if (use == .loop) return if (compare.ops[0] == .In) self.checkTarget(compare.left.*, use),
+            else => {},
+        }
+        return self.failOn(item, "cannot {s} {s}", .{ if (use == .delete) "delete" else "assign to", describe(item) });
     }
 
     fn annotatedValue(self: *Parser) Error!*const Expr {
@@ -589,29 +762,6 @@ const Parser = struct {
         };
     }
 
-    /// A single `=` where `==` was meant, after `value`, which starts at `start`.
-    fn checkAssignment(self: *Parser, start: u32, value: Expr) Error!void {
-        if (!self.is(.@"=")) return;
-        const before = self.at;
-        defer self.at = before;
-        self.at += 1;
-        if (try self.matches(bitwiseOr) == null) return;
-        if (self.is(.@"=") or self.is(.@":=")) return;
-        _ = start;
-        switch (value.kind) {
-            .Name, .List, .Tuple, .GeneratorExp, .Attribute, .Subscript, .Starred, .Yield, .YieldFrom => return,
-            .Constant => |constant| switch (constant.value) {
-                .None, .True, .False => return,
-                else => {},
-            },
-            // Only what `bitwise_or` covers.
-            .Compare, .BoolOp, .Lambda, .IfExp, .NamedExpr => return,
-            .UnaryOp => |unary| if (unary.op == .Not) return,
-            else => {},
-        }
-        return self.failOn(value, "cannot assign to {s} here. Maybe you meant '==' instead of '='?", .{describe(value)});
-    }
-
     // Targets. The parser reads them as expressions and changes these.
 
     /// The expression as the target of an assignment or a deletion.
@@ -622,7 +772,7 @@ const Parser = struct {
             .Attribute => |*node| node.ctx = context,
             .Subscript => |*node| node.ctx = context,
             .Starred => |*node| {
-                if (context == .Del) return self.invalidTarget(item, context);
+                if (context == .Del) return error.Syntax;
                 node.ctx = context;
                 node.value = try self.create(try self.asTarget(node.value.*, context));
             },
@@ -632,14 +782,9 @@ const Parser = struct {
                 for (elements, node.elts) |*element, old| element.* = try self.asTarget(old, context);
                 node.elts = elements;
             },
-            else => return self.invalidTarget(item, context),
+            else => return error.Syntax,
         }
         return result;
-    }
-
-    fn invalidTarget(self: *Parser, item: Expr, context: ast.Context) Error {
-        if (!self.diagnose) return error.Syntax;
-        return self.failOn(item, "cannot {s} {s}", .{ if (context == .Del) "delete" else "assign to", describe(item) });
     }
 
     // Compound statements.
@@ -652,8 +797,8 @@ const Parser = struct {
         }
         if (!self.accept(.indent)) {
             if (!self.diagnose) return error.Syntax;
-            const place = self.token();
-            return self.raise("IndentationError", place.line, self.columnOf(place), "expected an indented block after " ++ after ++ " on line {d}", .{line});
+            const place = self.lastPlace();
+            return self.raise("IndentationError", place.line, place.column, "expected an indented block after " ++ after ++ " on line {d}", .{line});
         }
         while (!self.is(.dedent)) {
             if (self.is(.end)) return error.Syntax;
@@ -666,7 +811,7 @@ const Parser = struct {
     /// The colon in front of a block.
     fn colon(self: *Parser) Error!void {
         if (self.accept(.@":")) return;
-        if (self.diagnose and self.is(.newline)) return self.failAt(self.token(), "expected ':'", .{});
+        if (self.diagnose and self.is(.newline)) return self.failLast("expected ':'", .{});
         return error.Syntax;
     }
 
@@ -702,13 +847,14 @@ const Parser = struct {
             if (!self.is(.elif)) break;
         }
         var rest = try self.elseBlock();
+        if (self.diagnose and self.is(.elif)) return self.failLast("'elif' block follows an 'else' block", .{});
         var index = parts.items.len;
         while (true) {
             index -= 1;
             const part = parts.items[index];
             const kind: Stmt.Kind = .{ .If = .{ .@"test" = part.condition, .body = part.body, .@"orelse" = rest } };
             if (index == 0) return kind;
-            rest = try self.arena.dupe(Stmt, &.{.{ .position = self.compoundPosition(part.start, kind), .kind = kind }});
+            rest = try self.arena.dupe(Stmt, &.{.{ .position = self.blockPosition(part.start), .kind = kind }});
         }
     }
 
@@ -724,40 +870,28 @@ const Parser = struct {
     fn forStatement(self: *Parser) Error!Stmt.For {
         const line = self.token().line;
         self.at += 1;
-        const variables = try self.loopTarget();
+        const variables = try self.loopTarget(false);
         try self.expect(.in);
         const iter = try self.starExpressions();
-        try self.forcedColon();
+        try self.colon();
         const body = try self.block("'for' statement", line);
         return .{ .target = variables, .iter = iter, .body = body, .@"orelse" = try self.elseBlock() };
     }
 
     /// The variables of a loop or a comprehension, in front of `in`.
-    fn loopTarget(self: *Parser) Error!*const Expr {
-        const start = self.token();
-        var list: std.ArrayList(Expr) = .empty;
-        var comma = false;
-        while (true) {
-            const first = self.token();
-            if (self.accept(.@"*")) {
-                const value = try self.bitwiseOr();
-                try list.append(self.arena, .{ .position = self.from(first), .kind = .{ .Starred = .{ .value = value, .ctx = .Load } } });
-            } else try list.append(self.arena, (try self.bitwiseOr()).*);
-            comma = self.accept(.@",");
-            if (!comma or !self.startsExpression()) break;
-        }
-        const all: Expr = if (comma or list.items.len > 1)
-            .{ .position = self.from(start), .kind = .{ .Tuple = .{ .elts = list.items, .ctx = .Load } } }
-        else
-            list.items[0];
-        if (!self.is(.in)) {
-            if (!self.diagnose) return error.Syntax;
-            for (list.items) |item| {
-                if (item.kind == .Starred) return error.Syntax;
+    fn loopTarget(self: *Parser, in_comprehension: bool) Error!*const Expr {
+        const start = self.at;
+        if (try self.matches(targetList)) |target| if (self.is(.in)) return target;
+        if (self.diagnose) {
+            self.at = start;
+            if (in_comprehension and (try self.gather(Expr, bitwiseOr)).len != 0) {
+                _ = self.accept(.@",");
+                if (!self.is(.in)) return self.failLast("'in' expected after for-loop variables", .{});
             }
-            return self.failAt(self.token(), "'in' expected after for-loop variables", .{});
+            self.at = start;
+            if (try self.matches(starExpressions)) |found| try self.checkTarget(found.*, .loop);
         }
-        return self.create(try self.asTarget(all, .Store));
+        return error.Syntax;
     }
 
     fn withStatement(self: *Parser) Error!Stmt.With {
@@ -792,15 +926,24 @@ const Parser = struct {
             const context = try self.expression();
             var variables: ?*const Expr = null;
             if (self.accept(.as)) {
-                const start = self.token();
-                const bound = if (self.is(.@"*")) try self.starExpression() else try self.expression();
-                _ = start;
-                if (!self.is(.@",") and !self.is(.@")") and !self.is(.@":")) return error.Syntax;
-                variables = try self.create(try self.asTarget(bound.*, .Store));
+                const start = self.at;
+                const target = if (self.second) try self.matches(starTarget) else try self.starTarget();
+                if (target != null and (self.is(.@",") or self.is(.@")") or self.is(.@":"))) {
+                    variables = target;
+                } else {
+                    self.at = start;
+                    if (!self.diagnose) return error.Syntax;
+                    const bound = try self.expression();
+                    if (self.is(.@",") or self.is(.@")") or self.is(.@":")) try self.checkTarget(bound.*, .assign);
+                    return error.Syntax;
+                }
             }
             try list.append(self.arena, .{ .context_expr = context, .optional_vars = variables });
             if (!self.accept(.@",")) break;
             if (parenthesized and self.is(.@")")) break;
+            if (self.diagnose and !parenthesized and self.is(.@":")) {
+                return self.failAt(self.previous(), "the last 'with' item has a trailing comma", .{});
+            }
         }
         return list.items;
     }
@@ -833,7 +976,7 @@ const Parser = struct {
             final = try self.block("'finally' statement", finally_line);
         } else if (handlers.items.len == 0) {
             if (!self.diagnose) return error.Syntax;
-            return self.failAt(self.token(), "expected 'except' or 'finally' block", .{});
+            return self.failLast("expected 'except' or 'finally' block", .{});
         }
         const node: Stmt.Try = .{ .body = body, .handlers = handlers.items, .@"orelse" = otherwise, .finalbody = final };
         return if (star) .{ .TryStar = node } else .{ .Try = node };
@@ -843,7 +986,7 @@ const Parser = struct {
         var class: ?*const Expr = null;
         var bound: ?[]const u8 = null;
         if (star and self.diagnose and (self.is(.newline) or self.is(.@":"))) {
-            return self.failAt(self.token(), "expected one or more exception types", .{});
+            return self.failLast("expected one or more exception types", .{});
         }
         if (star or !self.is(.@":") and !self.is(.newline)) {
             const first = self.token();
@@ -871,7 +1014,7 @@ const Parser = struct {
         }
         try self.colon();
         const body = if (star) try self.block("'except*' statement", start.line) else try self.block("'except' statement", start.line);
-        return .{ .position = self.blockPosition(start, body), .type = class, .name = bound, .body = body };
+        return .{ .position = self.blockPosition(start), .type = class, .name = bound, .body = body };
     }
 
     fn definition(self: *Parser) Error!Stmt {
@@ -885,12 +1028,15 @@ const Parser = struct {
         const is_async = self.accept(.async);
         try self.expect(.def);
         const function = try self.name();
-        const type_params = try self.typeParameters();
-        if (!self.accept(.@"(")) return self.failAt(self.token(), "expected '('", .{});
+        const type_params = if (self.second) try self.matches(typeParameters) orelse &.{} else try self.typeParameters();
+        if (!self.accept(.@"(")) {
+            if (!self.diagnose) return error.Syntax;
+            return self.failAt(self.token(), "expected '('", .{});
+        }
         const parameters_ = try self.functionParameters(.@")");
         try self.expect(.@")");
-        const returns = if (self.accept(.@"->")) try self.expression() else null;
-        try self.forcedColon();
+        const returns = if (self.accept(.@"->")) try self.following(expression) else null;
+        if (self.diagnose) try self.forcedColon() else try self.expect(.@":");
         const body = try self.block("function definition", start.line);
         const node: Stmt.FunctionDef = .{
             .name = function,
@@ -901,7 +1047,7 @@ const Parser = struct {
             .type_params = type_params,
         };
         return .{
-            .position = self.blockPosition(start, body),
+            .position = self.blockPosition(start),
             .kind = if (is_async) .{ .AsyncFunctionDef = node } else .{ .FunctionDef = node },
         };
     }
@@ -910,13 +1056,10 @@ const Parser = struct {
         const class = try self.name();
         const type_params = try self.typeParameters();
         var arguments_: Arguments = .{};
-        if (self.accept(.@"(")) {
-            arguments_ = try self.callArguments();
-            try self.expect(.@")");
-        }
+        if (self.is(.@"(")) arguments_ = if (self.second) try self.checkedArguments() else try self.callArguments(false);
         try self.colon();
         const body = try self.block("class definition", start.line);
-        return .{ .position = self.blockPosition(start, body), .kind = .{ .ClassDef = .{
+        return .{ .position = self.blockPosition(start), .kind = .{ .ClassDef = .{
             .name = class,
             .bases = arguments_.positional,
             .keywords = arguments_.keywords,
@@ -989,7 +1132,7 @@ const Parser = struct {
                         if (slash) return self.failAt(start, "/ may appear only once", .{});
                         if (star) return self.failAt(start, "/ must be ahead of *", .{});
                         if (self.peek(1) != .@",") return error.Syntax;
-                        return self.failAt(start, "at least one argument must precede /", .{});
+                        return self.failAt(start, "at least one parameter must precede /", .{});
                     }
                     self.at += 1;
                     slash = true;
@@ -1001,31 +1144,33 @@ const Parser = struct {
                     self.at += 1;
                     if (star) {
                         if (!self.diagnose or !self.is(.name) and !self.is(.@",")) return error.Syntax;
-                        return self.failAt(start, "* argument may appear only once", .{});
+                        return self.failAt(start, "* may appear only once", .{});
                     }
                     star = true;
                     if (self.is(.@",")) {
                         if (self.peek(1) == end or self.peek(1) == .@"**") {
                             if (!self.diagnose) return error.Syntax;
-                            return self.failAt(start, "named arguments must follow bare *", .{});
+                            if (lambda) return self.failLast("named parameters must follow bare *", .{});
+                            return self.failAt(start, "named parameters must follow bare *", .{});
                         }
                     } else if (self.is(end)) {
                         if (!self.diagnose) return error.Syntax;
-                        return self.failAt(start, "named arguments must follow bare *", .{});
+                        if (lambda) return self.failLast("named parameters must follow bare *", .{});
+                        return self.failAt(start, "named parameters must follow bare *", .{});
                     } else {
                         vararg = try self.create(try self.functionParameter(lambda, true));
-                        if (self.diagnose and self.is(.@"=")) return self.failAt(self.token(), "var-positional argument cannot have default value", .{});
+                        if (self.diagnose and self.is(.@"=")) return self.failAt(self.token(), "var-positional parameter cannot have default value", .{});
                     }
                 },
                 .@"**" => {
                     self.at += 1;
                     kwarg = try self.create(try self.functionParameter(lambda, false));
                     if (self.diagnose) {
-                        if (self.is(.@"=")) return self.failAt(self.token(), "var-keyword argument cannot have default value", .{});
+                        if (self.is(.@"=")) return self.failAt(self.token(), "var-keyword parameter cannot have default value", .{});
                         if (self.is(.@",")) switch (self.peek(1)) {
                             .name, .@"*", .@"**", .@"/" => {
                                 self.at += 1;
-                                return self.failAt(self.token(), "arguments cannot follow var-keyword argument", .{});
+                                return self.failAt(self.token(), "parameters cannot follow var-keyword parameter", .{});
                             },
                             else => {},
                         };
@@ -1035,7 +1180,7 @@ const Parser = struct {
                     break;
                 },
                 else => {
-                    if (self.diagnose and self.is(.@"(")) try self.parenthesizedParameters(what);
+                    if (self.diagnose and self.is(.@"(")) try self.parenthesizedParameters(lambda, what);
                     const node = try self.functionParameter(lambda, false);
                     var default: ?*const Expr = null;
                     if (self.accept(.@"=")) {
@@ -1052,7 +1197,7 @@ const Parser = struct {
                         if (default) |value| {
                             try defaults.append(self.arena, value.*);
                         } else if (defaults.items.len != 0) {
-                            if (!self.diagnose) return error.Syntax;
+                            if (!self.diagnose or !self.is(.@",") and !self.is(end)) return error.Syntax;
                             return self.failAt(start, "parameter without a default follows parameter with a default", .{});
                         }
                     }
@@ -1081,11 +1226,16 @@ const Parser = struct {
     }
 
     /// Python 2 could unpack a parameter.
-    fn parenthesizedParameters(self: *Parser, comptime what: []const u8) Error!void {
+    fn parenthesizedParameters(self: *Parser, comptime lambda: bool, comptime what: []const u8) Error!void {
+        const plainParameter = struct {
+            fn read(parser: *Parser) Error!ast.Arg {
+                return parser.functionParameter(lambda, false);
+            }
+        }.read;
         const start = self.at;
         const open = self.token();
         self.at += 1;
-        while (self.accept(.name)) {
+        while (try self.matches(plainParameter) != null) {
             if (!self.accept(.@",")) break;
         }
         if (self.at > start + 1 and self.is(.@")")) return self.failAt(open, what ++ " parameters cannot be parenthesized", .{});
@@ -1112,7 +1262,7 @@ const Parser = struct {
                     self.at = start;
                     return null;
                 }
-                return self.failAt(self.token(), "expected ':'", .{});
+                return self.failLast("expected ':'", .{});
             }
             self.at = start;
             return null;
@@ -1120,8 +1270,8 @@ const Parser = struct {
         self.at += 2;
         if (!self.accept(.indent)) {
             if (!self.diagnose) return error.Syntax;
-            const place = self.token();
-            return self.raise("IndentationError", place.line, self.columnOf(place), "expected an indented block after 'match' statement on line {d}", .{line});
+            const place = self.lastPlace();
+            return self.raise("IndentationError", place.line, place.column, "expected an indented block after 'match' statement on line {d}", .{line});
         }
         var cases: std.ArrayList(ast.MatchCase) = .empty;
         while (self.isWord(0, "case")) {
@@ -1225,7 +1375,7 @@ const Parser = struct {
                     else => .False,
                 } } });
             },
-            .number, .@"-", .string, .fstring_start, .tstring_start => {
+            .number, .@"+", .@"-", .string, .fstring_start, .tstring_start => {
                 const value = try self.literalPattern();
                 return self.newPattern(start, .{ .MatchValue = .{ .value = value } });
             },
@@ -1268,7 +1418,7 @@ const Parser = struct {
     /// A number, which can have a sign and an imaginary part, or a string.
     fn literalPattern(self: *Parser) Error!*const Expr {
         const start = self.token();
-        if (!self.is(.number) and !self.is(.@"-")) return self.strings();
+        if (!self.is(.number) and !self.is(.@"+") and !self.is(.@"-")) return self.strings();
         const real = try self.signedNumber();
         const operator: ast.Operator = switch (self.peek(0)) {
             .@"+" => .Add,
@@ -1288,10 +1438,10 @@ const Parser = struct {
 
     fn signedNumber(self: *Parser) Error!*const Expr {
         const start = self.token();
-        const negative = self.accept(.@"-");
+        const sign: ?ast.UnaryOperator = if (self.accept(.@"-")) .USub else if (self.accept(.@"+")) .UAdd else null;
         if (!self.is(.number)) return error.Syntax;
         const number = try self.atom();
-        return if (negative) self.expr(self.from(start), .{ .UnaryOp = .{ .op = .USub, .operand = number } }) else number;
+        return self.expr(self.from(start), .{ .UnaryOp = .{ .op = sign orelse return number, .operand = number } });
     }
 
     fn dottedValue(self: *Parser) Error!*const Expr {
@@ -1361,7 +1511,7 @@ const Parser = struct {
                     if (self.peek(1) != .@".") return error.Syntax;
                     break :key try self.dottedValue();
                 },
-                .number, .@"-", .string, .fstring_start, .tstring_start => try self.literalPattern(),
+                .number, .@"+", .@"-", .string, .fstring_start, .tstring_start => try self.literalPattern(),
                 else => return error.Syntax,
             };
             try self.expect(.@":");
@@ -1386,23 +1536,24 @@ const Parser = struct {
 
     /// Expressions with commas make a tuple.
     fn starExpressions(self: *Parser) Error!*const Expr {
-        return self.sequence(starExpression);
-    }
-
-    fn sequence(self: *Parser, comptime element: fn (*Parser) Error!*const Expr) Error!*const Expr {
         const start = self.token();
-        const first = try element(self);
+        const first = try self.starExpression();
         if (!self.is(.@",")) return first;
         var list: std.ArrayList(Expr) = .empty;
         try list.append(self.arena, first.*);
         while (self.accept(.@",")) {
             if (!self.startsExpression() or self.is(.yield)) break;
-            try list.append(self.arena, (try element(self)).*);
+            const next = if (self.second) try self.matches(starExpression) orelse break else try self.starExpression();
+            try list.append(self.arena, next.*);
         }
         return self.expr(self.from(start), .{ .Tuple = .{ .elts = list.items, .ctx = .Load } });
     }
 
     fn starExpression(self: *Parser) Error!*const Expr {
+        return if (self.second) self.remember(starExpressionRule, .star_expression) else self.starExpressionRule();
+    }
+
+    fn starExpressionRule(self: *Parser) Error!*const Expr {
         return try self.starred(bitwiseOr) orelse self.expression();
     }
 
@@ -1430,27 +1581,45 @@ const Parser = struct {
 
     /// `a := b`, or an expression.
     fn namedExpression(self: *Parser) Error!*const Expr {
-        const start = self.token();
         if (self.is(.name) and self.peek(1) == .@":=") return self.assignmentExpression();
-        const first = self.at;
+        // The rule is only for its mistakes and never matches.
+        if (self.diagnose) _ = self.remember(checkNamed, .named_mistake) catch |failure| {
+            if (failure != error.Syntax or self.failure != null) return failure;
+        };
         const result = try self.expression();
-        if (self.is(.@":=")) {
-            if (!self.diagnose) return error.Syntax;
-            self.at += 1;
-            if (try self.matches(expression) == null) return error.Syntax;
-            return self.failAt(start, "cannot use assignment expressions with {s}", .{describe(result.*)});
+        return if (self.is(.@":=")) error.Syntax else result;
+    }
+
+    fn checkNamed(self: *Parser) Error!*const Expr {
+        const start = self.at;
+        const first = self.token();
+        defer self.at = start;
+        if (try self.matches(expression)) |target| {
+            if (self.accept(.@":=") and try self.matches(expression) != null) {
+                return self.failOn(target.*, "cannot use assignment expressions with {s}", .{describe(target.*)});
+            }
         }
-        if (self.diagnose and self.is(.@"=")) {
-            if (result.kind == .Name and self.at == first + 1) {
-                const before = self.at;
-                self.at += 1;
-                if (try self.matches(bitwiseOr) != null and !self.is(.@"=") and !self.is(.@":=")) {
-                    return self.failAt(start, "invalid syntax. Maybe you meant '==' or ':=' instead of '='?", .{});
-                }
-                self.at = before;
-            } else try self.checkAssignment(first, result.*);
+        self.at = start + 1;
+        if (first.kind == .name and self.accept(.@"=")) {
+            if (try self.matches(bitwiseOr) != null and !self.is(.@"=") and !self.is(.@":=")) {
+                return self.failAt(first, "invalid syntax. Maybe you meant '==' or ':=' instead of '='?", .{});
+            }
         }
-        return result;
+        self.at = start;
+        switch (first.kind) {
+            .True, .False, .None => return error.Syntax,
+            .@"(", .@"[" => if (try self.matches(atom)) |item| {
+                const whole = item.position.lineno == first.line and item.position.col_offset == first.column;
+                if (whole and (item.kind == .List or item.kind == .Tuple or item.kind == .GeneratorExp)) return error.Syntax;
+            },
+            else => {},
+        }
+        self.at = start;
+        const value = try self.matches(bitwiseOr) orelse return error.Syntax;
+        if (self.accept(.@"=") and try self.matches(bitwiseOr) != null and !self.is(.@"=") and !self.is(.@":=")) {
+            return self.failOn(value.*, "cannot assign to {s} here. Maybe you meant '==' instead of '='?", .{describe(value.*)});
+        }
+        return error.Syntax;
     }
 
     fn assignmentExpression(self: *Parser) Error!*const Expr {
@@ -1463,16 +1632,39 @@ const Parser = struct {
     }
 
     fn expression(self: *Parser) Error!*const Expr {
+        return if (self.second) self.remember(expressionRule, .expression) else self.expressionRule();
+    }
+
+    fn expressionRule(self: *Parser) Error!*const Expr {
         try self.enter();
         defer self.leave();
         const start = self.token();
         if (self.is(.lambda)) return self.lambda_();
         if (self.diagnose) try self.checkExpression();
+        return self.conditional(start);
+    }
+
+    /// `expression` for a look ahead: what it finds counts only there.
+    fn plainExpression(self: *Parser) Error!*const Expr {
+        try self.enter();
+        defer self.leave();
+        return if (self.is(.lambda)) self.lambda_() else self.conditional(self.token());
+    }
+
+    fn conditional(self: *Parser, start: Token) Error!*const Expr {
         const body = try self.disjunction();
+        const before = self.at;
         if (!self.accept(.@"if")) return body;
-        const condition = try self.disjunction();
+        const condition = try self.following(disjunction) orelse return body;
+        if (self.second and !self.is(.@"else")) {
+            self.at = before;
+            return body;
+        }
         try self.expect(.@"else");
-        const otherwise = try self.expression();
+        const otherwise = if (self.second) try self.matches(expression) orelse {
+            self.at = before;
+            return body;
+        } else try self.expression();
         return self.expr(self.from(start), .{ .IfExp = .{ .@"test" = condition, .body = body, .@"orelse" = otherwise } });
     }
 
@@ -1480,54 +1672,53 @@ const Parser = struct {
     fn checkExpression(self: *Parser) Error!void {
         const start = self.at;
         const first = self.token();
-        defer if (self.failure == null) {
-            self.at = start;
-        };
+        defer self.at = start;
         const soft = self.is(.name) and (self.peek(1) == .string or self.isSoftKeyword());
-        switch (self.peek(0)) {
+        const body = try self.matches(disjunction);
+        const after_body = self.at;
+        const has_else = body != null and self.accept(.@"if") and try self.matches(disjunction) != null and self.accept(.@"else");
+        if (has_else and (self.is(.@"*") or self.is(.@"**"))) {
+            return self.failAt(self.token(), "cannot {s} only part of a conditional expression", .{if (self.is(.@"*")) "unpack" else "use dict unpacking on"});
+        }
+        self.at = start;
+        if (self.accept(.string)) {
+            var between_: ?*const Expr = null;
+            while (!self.is(.string)) {
+                const item = try self.matchesPlain(plainExpression) orelse break;
+                if (between_ == null) between_ = item;
+            }
+            if (between_) |item| if (self.is(.string)) return self.failOn(item.*, "invalid syntax. Is this intended to be part of the string?", .{});
+        }
+        if (body) |value| {
+            self.at = after_body;
+            if (!soft and try self.matchesPlain(plainExpression) != null and !isLegacy(value.*) and self.previous().level != 0) {
+                return self.raise("SyntaxError", value.position.end_lineno, self.characters(value.position), "invalid syntax. Perhaps you forgot a comma?", .{});
+            }
+            self.at = after_body;
+            if (self.accept(.@"if") and try self.matches(disjunction) != null) {
+                if (!self.is(.@"else") and !self.is(.@":")) return self.failOn(value.*, "expected 'else' after 'if' expression", .{});
+                if (self.accept(.@"else") and try self.matches(expression) == null) {
+                    return self.failAt(self.token(), "expected expression after 'else', but statement is given", .{});
+                }
+            }
+        }
+        self.at = start;
+        switch (first.kind) {
             .pass, .@"break", .@"continue" => {
                 self.at += 1;
-                if (!self.accept(.@"if")) return;
-                if (try self.matches(disjunction) == null or !self.accept(.@"else")) return;
+                if (!self.accept(.@"if") or try self.matches(disjunction) == null or !self.accept(.@"else")) return;
                 if (try self.matches(simpleStatement) == null) return;
                 return self.failAt(first, "expected expression before 'if', but statement is given", .{});
             },
-            else => {},
-        }
-        const body = self.disjunction() catch |failure| {
-            if (failure != error.Syntax or self.failure != null) return failure;
-            return;
-        };
-        const after = self.at;
-        if (!soft and self.startsExpression()) {
-            if (try self.matches(expression) != null) {
-                if (isLegacy(body.*)) {
-                    // Handled below.
-                } else if (self.previous().level != 0) {
-                    return self.failOn(body.*, "invalid syntax. Perhaps you forgot a comma?", .{});
-                }
-            }
-            self.at = after;
-        }
-        if (first.kind == .name and self.tokens.list[start + 1].kind != .@"(") {
-            const word = self.textOf(first);
-            if (std.mem.eql(u8, word, "print") or std.mem.eql(u8, word, "exec")) {
-                self.at = start + 1;
-                if (self.startsExpression() and try self.matches(starExpressions) != null) {
+            .name => {
+                self.at += 1;
+                if (self.is(.@"(") or try self.matches(starExpressions) == null) return;
+                const word = self.textOf(first);
+                if (std.mem.eql(u8, word, "print") or std.mem.eql(u8, word, "exec")) {
                     return self.failAt(first, "Missing parentheses in call to '{s}'. Did you mean {s}(...)?", .{ word, word });
                 }
-                self.at = after;
-            }
-        }
-        if (!self.accept(.@"if")) return;
-        if (try self.matches(disjunction) == null) return;
-        if (!self.is(.@"else")) {
-            if (self.is(.@":")) return;
-            return self.failOn(body.*, "expected 'else' after 'if' expression", .{});
-        }
-        self.at += 1;
-        if (try self.matches(expression) == null) {
-            return self.failOn(body.*, "expected expression after 'else', but statement is given", .{});
+            },
+            else => {},
         }
     }
 
@@ -1560,10 +1751,18 @@ const Parser = struct {
     }
 
     fn disjunction(self: *Parser) Error!*const Expr {
+        return if (self.second) self.remember(disjunctionRule, .disjunction) else self.disjunctionRule();
+    }
+
+    fn disjunctionRule(self: *Parser) Error!*const Expr {
         return self.booleans(.@"or", .Or, conjunction);
     }
 
     fn conjunction(self: *Parser) Error!*const Expr {
+        return if (self.second) self.remember(conjunctionRule, .conjunction) else self.conjunctionRule();
+    }
+
+    fn conjunctionRule(self: *Parser) Error!*const Expr {
         return self.booleans(.@"and", .And, inversion);
     }
 
@@ -1573,11 +1772,16 @@ const Parser = struct {
         if (!self.is(keyword)) return first;
         var list: std.ArrayList(Expr) = .empty;
         try list.append(self.arena, first.*);
-        while (self.accept(keyword)) try list.append(self.arena, (try operand(self)).*);
+        while (self.accept(keyword)) try list.append(self.arena, (try self.following(operand) orelse break).*);
+        if (list.items.len == 1) return first;
         return self.expr(self.from(start), .{ .BoolOp = .{ .op = operator, .values = list.items } });
     }
 
     fn inversion(self: *Parser) Error!*const Expr {
+        return if (self.second) self.remember(inversionRule, .inversion) else self.inversionRule();
+    }
+
+    fn inversionRule(self: *Parser) Error!*const Expr {
         const start = self.token();
         if (!self.accept(.not)) return self.comparison();
         try self.enter();
@@ -1604,9 +1808,25 @@ const Parser = struct {
                 .not => if (self.peek(1) == .in) .NotIn else break,
                 else => break,
             };
-            self.at += if (operator == .IsNot or operator == .NotIn) 2 else 1;
-            try operators.append(self.arena, operator);
-            try comparators.append(self.arena, (try self.bitwiseOr()).*);
+            const place = self.token();
+            var operator_ = operator;
+            var length: u32 = if (operator == .IsNot or operator == .NotIn) 2 else 1;
+            // `<>`
+            if (operator == .Lt and self.peek(1) == .@">" and self.tokens.list[self.at + 1].start == place.end) {
+                if (self.barry) {
+                    operator_ = .NotEq;
+                    length = 2;
+                } else if (self.diagnose) return self.failAt(place, "invalid syntax.  Maybe you meant '!=' instead of '<>'?", .{});
+            } else if (operator == .NotEq and self.barry) {
+                return self.failAt(place, "with Barry as BDFL, use '<>' instead of '!='", .{});
+            }
+            self.at += length;
+            const right = if (self.second) try self.matches(bitwiseOr) orelse {
+                self.at -= length;
+                break;
+            } else try self.bitwiseOr();
+            try operators.append(self.arena, operator_);
+            try comparators.append(self.arena, right.*);
         }
         if (operators.items.len == 0) return left;
         return self.expr(self.from(start), .{ .Compare = .{ .left = left, .ops = operators.items, .comparators = comparators.items } });
@@ -1649,13 +1869,22 @@ const Parser = struct {
                     return self.failAt(place, "'not' after an operator must be parenthesized", .{});
                 }
             }
-            const right = try self.binary(found.precedence);
+            const right_start = self.at;
+            const right = self.binary(found.precedence) catch |failure| {
+                if (!self.second or failure != error.Syntax or self.failure != null) return failure;
+                self.at = right_start - 1;
+                break;
+            };
             left = try self.expr(self.from(start), .{ .BinOp = .{ .left = left, .op = found.operator, .right = right } });
         }
         return left;
     }
 
     fn factor(self: *Parser) Error!*const Expr {
+        return if (self.second) self.remember(factorRule, .factor) else self.factorRule();
+    }
+
+    fn factorRule(self: *Parser) Error!*const Expr {
         const start = self.token();
         const operator: ast.UnaryOperator = switch (self.peek(0)) {
             .@"+" => .UAdd,
@@ -1680,57 +1909,83 @@ const Parser = struct {
 
     fn power(self: *Parser) Error!*const Expr {
         const start = self.token();
-        const base = if (self.accept(.await)) base: {
-            const value = try self.primary();
-            break :base try self.expr(self.from(start), .{ .Await = .{ .value = value } });
-        } else try self.primary();
+        const base = try self.awaited();
         if (!self.accept(.@"**")) return base;
         try self.enter();
         defer self.leave();
-        const exponent = try self.factor();
+        const exponent = try self.following(factor) orelse return base;
         return self.expr(self.from(start), .{ .BinOp = .{ .left = base, .op = .Pow, .right = exponent } });
+    }
+
+    /// A `primary` with or without `await`.
+    fn awaited(self: *Parser) Error!*const Expr {
+        // The first run reads only brackets again.
+        const brackets = self.is(.@"(") or self.is(.@"[") or self.is(.@"{");
+        return if (self.second or brackets) self.remember(awaitedRule, .primary) else self.awaitedRule();
+    }
+
+    fn awaitedRule(self: *Parser) Error!*const Expr {
+        const start = self.token();
+        if (!self.accept(.await)) return self.primary();
+        const value = try self.primary();
+        return self.expr(self.from(start), .{ .Await = .{ .value = value } });
     }
 
     fn primary(self: *Parser) Error!*const Expr {
         const start = self.token();
         var value = try self.atom();
-        while (true) switch (self.peek(0)) {
+        while (true) {
+            const before = self.at;
+            value = self.trailer(start, value) catch |failure| {
+                if (!self.second or failure != error.Syntax or self.failure != null) return failure;
+                self.at = before;
+                return value;
+            } orelse return value;
+        }
+    }
+
+    fn trailer(self: *Parser, start: Token, value: *const Expr) Error!?*const Expr {
+        switch (self.peek(0)) {
             .@"." => {
                 self.at += 1;
                 const attribute = try self.name();
-                value = try self.expr(self.from(start), .{ .Attribute = .{ .value = value, .attr = attribute, .ctx = .Load } });
+                return try self.expr(self.from(start), .{ .Attribute = .{ .value = value, .attr = attribute, .ctx = .Load } });
             },
             .@"(" => {
-                self.at += 1;
-                const arguments_ = try self.callArguments();
-                try self.expect(.@")");
-                value = try self.expr(self.from(start), .{ .Call = .{ .func = value, .args = arguments_.positional, .keywords = arguments_.keywords } });
+                const found: Arguments = if (!self.second)
+                    try self.callArguments(true)
+                else if (try self.matches(generatorExpression)) |generator|
+                    .{ .positional = generator[0..1] }
+                else
+                    try self.checkedArguments();
+                return try self.expr(self.from(start), .{ .Call = .{ .func = value, .args = found.positional, .keywords = found.keywords } });
             },
             .@"[" => {
                 self.at += 1;
                 const index = try self.slices();
                 try self.expect(.@"]");
-                value = try self.expr(self.from(start), .{ .Subscript = .{ .value = value, .slice = index, .ctx = .Load } });
+                return try self.expr(self.from(start), .{ .Subscript = .{ .value = value, .slice = index, .ctx = .Load } });
             },
-            else => return value,
-        };
+            else => return null,
+        }
     }
 
     fn slices(self: *Parser) Error!*const Expr {
         const start = self.token();
         const first = try self.slice();
-        if (!self.is(.@",") and first.kind != .Starred) return first;
+        if (!self.is(.@",") and !(first.kind == .Starred and start.kind == .@"*")) return first;
         var list: std.ArrayList(Expr) = .empty;
         try list.append(self.arena, first.*);
         while (self.accept(.@",")) {
             if (self.is(.@"]")) break;
-            try list.append(self.arena, (try self.slice()).*);
+            const next = if (self.second) try self.matches(slice) orelse break else try self.slice();
+            try list.append(self.arena, next.*);
         }
         return self.expr(self.from(start), .{ .Tuple = .{ .elts = list.items, .ctx = .Load } });
     }
 
     fn slice(self: *Parser) Error!*const Expr {
-        if (try self.starred(expression)) |item| return item;
+        if (self.is(.@"*")) return self.starredArgument();
         const start = self.token();
         var bounds: [3]?*const Expr = @splat(null);
         if (!self.is(.@":")) {
@@ -1753,9 +2008,11 @@ const Parser = struct {
         keywords: []const ast.Keyword = &.{},
     };
 
-    /// The arguments of a call or a class, up to the parenthesis.
-    fn callArguments(self: *Parser) Error!Arguments {
-        const open = self.previous();
+    /// The arguments of a call or a class with their parentheses. Only a call
+    /// can have a generator expression without parentheses of its own.
+    fn callArguments(self: *Parser, generator: bool) Error!Arguments {
+        const open = self.token();
+        self.at += 1;
         var positional: std.ArrayList(Expr) = .empty;
         var keywords: std.ArrayList(ast.Keyword) = .empty;
         var unpacked = false;
@@ -1763,83 +2020,232 @@ const Parser = struct {
             const start = self.token();
             if (self.accept(.@"**")) {
                 const value = try self.expression();
-                if (self.diagnose and self.is(.@"=")) {
-                    self.at += 1;
-                    if (try self.matches(expression) != null) {
-                        return self.failAt(start, "cannot assign to keyword argument unpacking", .{});
-                    }
-                    return error.Syntax;
-                }
                 unpacked = true;
                 try keywords.append(self.arena, .{ .position = self.from(start), .arg = null, .value = value });
             } else if (self.is(.name) and self.peek(1) == .@"=") {
                 const id = try self.name();
                 self.at += 1;
-                if (self.diagnose and (self.is(.@",") or self.is(.@")"))) {
-                    return self.failAt(start, "expected argument value expression", .{});
-                }
                 const value = try self.expression();
-                if (self.diagnose and self.startsComprehension() and try self.matches(comprehensions) != null) {
-                    return self.failAt(start, "invalid syntax. Maybe you meant '==' or ':=' instead of '='?", .{});
-                }
                 try keywords.append(self.arena, .{ .position = self.from(start), .arg = id, .value = value });
-            } else if (try self.starred(expression)) |item| {
-                if (self.diagnose and self.is(.@"=")) {
-                    self.at += 1;
-                    if (try self.matches(expression) != null) {
-                        return self.failAt(start, "cannot assign to iterable argument unpacking", .{});
-                    }
-                    return error.Syntax;
+            } else {
+                // Not even a look at what follows, which is behind the mistake.
+                if (keywords.items.len != 0 and start.kind != .@"*") return error.Syntax;
+                const item = try self.positionalArgument();
+                if (item.kind == .Starred and start.kind == .@"*") {
+                    if (unpacked) return error.Syntax;
                 }
-                if (self.startsComprehension()) {
-                    const generator = try self.generatorArgument(open, item, positional.items.len == 0 and keywords.items.len == 0);
-                    try positional.append(self.arena, generator.*);
-                    break;
-                }
-                if (unpacked) {
-                    if (!self.diagnose) return error.Syntax;
-                    return self.failAt(start, "iterable argument unpacking follows keyword argument unpacking", .{});
+                if (generator and self.startsComprehension()) {
+                    if (positional.items.len != 0 or keywords.items.len != 0) return error.Syntax;
+                    const generators = try self.comprehensions();
+                    try self.expect(.@")");
+                    // The parentheses belong to the generator expression.
+                    const value = try self.expr(self.from(open), .{ .GeneratorExp = .{ .elt = item, .generators = generators } });
+                    return .{ .positional = value[0..1] };
                 }
                 try positional.append(self.arena, item.*);
-            } else {
-                const value = if (self.is(.name) and self.peek(1) == .@":=") try self.assignmentExpression() else try self.expression();
-                if (self.is(.@":=")) return error.Syntax;
-                if (self.is(.@"=")) {
-                    if (!self.diagnose) return error.Syntax;
-                    if (start.kind == .True or start.kind == .False or start.kind == .None) {
-                        if (self.at == self.indexOf(start) + 1) return self.failAt(start, "cannot assign to {s}", .{self.textOf(start)});
-                    }
-                    return self.failAt(start, "expression cannot contain assignment, perhaps you meant \"==\"?", .{});
-                }
-                if (self.startsComprehension()) {
-                    const generator = try self.generatorArgument(open, value, positional.items.len == 0 and keywords.items.len == 0);
-                    try positional.append(self.arena, generator.*);
-                    break;
-                }
-                if (keywords.items.len != 0) {
-                    if (!self.diagnose) return error.Syntax;
-                    if (!self.is(.@",") and !self.is(.@")")) return error.Syntax;
-                    return self.failAt(self.previous(), "positional argument follows keyword argument{s}", .{if (unpacked) " unpacking" else ""});
-                }
-                try positional.append(self.arena, value.*);
             }
             if (!self.accept(.@",")) break;
         }
+        try self.expect(.@")");
         return .{ .positional = positional.items, .keywords = keywords.items };
     }
 
-    /// `f(a for a in b)`. The parentheses belong to the generator expression.
-    fn generatorArgument(self: *Parser, open: Token, element: *const Expr, first: bool) Error!*const Expr {
-        const generators = try self.comprehensions();
-        if (!first or !self.is(.@")")) {
-            if (!self.diagnose) return error.Syntax;
-            return self.failOn(element.*, "Generator expression must be parenthesized", .{});
+    fn positionalArgument(self: *Parser) Error!*const Expr {
+        if (self.is(.@"*")) return self.starredArgument();
+        const value = if (self.is(.name) and self.peek(1) == .@":=") try self.assignmentExpression() else try self.expression();
+        return if (self.is(.@":=") or self.is(.@"=")) error.Syntax else value;
+    }
+
+    /// `*a`, where `a` can be any expression.
+    fn starredArgument(self: *Parser) Error!*const Expr {
+        if (self.diagnose) {
+            try self.checkUnpacking();
+            const start = self.at;
+            if (self.accept(.@"*") and try self.matches(expression) == null) return self.failLast("Invalid star expression", .{});
+            self.at = start;
         }
-        var position = self.from(open);
-        const close = self.token();
-        position.end_lineno = close.end_line;
-        position.end_col_offset = close.end_column;
-        return self.expr(position, .{ .GeneratorExp = .{ .elt = element, .generators = generators } });
+        return try self.starred(expression) orelse error.Syntax;
+    }
+
+    /// Mistakes in `*a` in a list of elements or arguments.
+    fn checkUnpacking(self: *Parser) Error!void {
+        const start = self.at;
+        const star = self.token();
+        defer self.at = start;
+        if (!self.accept(.@"*")) return;
+        const first = self.token();
+        const value = try self.matches(expression) orelse return;
+        if (value.kind == .IfExp and value.position.lineno == first.line and value.position.col_offset == first.column) {
+            return self.failAt(star, "invalid starred expression. Did you forget to wrap the conditional expression in parentheses?", .{});
+        }
+        if (self.accept(.@"=") and try self.matches(expression) != null) {
+            return self.failAt(star, "cannot assign to iterable argument unpacking", .{});
+        }
+    }
+
+    /// `callArguments` without a generator expression, for the second run.
+    fn checkedArguments(self: *Parser) Error!Arguments {
+        self.at += 1;
+        const start = self.at;
+        if (try self.matches(argumentList)) |found| {
+            _ = self.accept(.@",");
+            if (self.accept(.@")")) return found;
+        }
+        self.at = start;
+        if (self.diagnose) try self.checkArguments();
+        self.at = start;
+        try self.expect(.@")");
+        return .{};
+    }
+
+    /// As many arguments as there are.
+    fn argumentList(self: *Parser) Error!Arguments {
+        const first = try self.gather(Expr, positionalArgument);
+        if (first.len == 0) return self.keywordArguments();
+        const comma = self.at;
+        if (self.accept(.@",")) {
+            if (try self.matches(keywordArguments)) |rest| {
+                return .{ .positional = try std.mem.concat(self.arena, Expr, &.{ first, rest.positional }), .keywords = rest.keywords };
+            }
+            self.at = comma;
+        }
+        return .{ .positional = first };
+    }
+
+    const KeywordOrStarred = union(enum) { keyword: ast.Keyword, starred: Expr };
+
+    /// The arguments from the first one with a keyword on. The starred ones
+    /// count as positional.
+    fn keywordArguments(self: *Parser) Error!Arguments {
+        var positional: std.ArrayList(Expr) = .empty;
+        var keywords: std.ArrayList(ast.Keyword) = .empty;
+        const first = try self.gather(KeywordOrStarred, keywordOrStarred);
+        const comma = self.at;
+        const rest = if (first.len == 0 or self.accept(.@",")) try self.gather(KeywordOrStarred, keywordOrDoubleStarred) else &.{};
+        if (first.len != 0 and rest.len == 0) self.at = comma;
+        if (first.len + rest.len == 0) return error.Syntax;
+        for ([_][]const KeywordOrStarred{ first, rest }) |list| for (list) |item| switch (item) {
+            .keyword => |keyword| try keywords.append(self.arena, keyword),
+            .starred => |value| try positional.append(self.arena, value),
+        };
+        return .{ .positional = positional.items, .keywords = keywords.items };
+    }
+
+    fn keywordOrStarred(self: *Parser) Error!*const KeywordOrStarred {
+        if (self.diagnose) try self.checkKeyword();
+        if (self.is(.@"*")) return self.create(KeywordOrStarred{ .starred = (try self.starredArgument()).* });
+        return self.keywordArgument();
+    }
+
+    fn keywordOrDoubleStarred(self: *Parser) Error!*const KeywordOrStarred {
+        if (self.diagnose) try self.checkKeyword();
+        const start = self.token();
+        if (!self.accept(.@"**")) return self.keywordArgument();
+        const value = try self.expression();
+        return self.create(KeywordOrStarred{ .keyword = .{ .position = self.from(start), .arg = null, .value = value } });
+    }
+
+    fn keywordArgument(self: *Parser) Error!*const KeywordOrStarred {
+        const start = self.token();
+        const id = try self.name();
+        try self.expect(.@"=");
+        const value = try self.expression();
+        return self.create(KeywordOrStarred{ .keyword = .{ .position = self.from(start), .arg = id, .value = value } });
+    }
+
+    /// Mistakes in one argument with a keyword.
+    fn checkKeyword(self: *Parser) Error!void {
+        const start = self.at;
+        const first = self.token();
+        defer self.at = start;
+        switch (self.peek(0)) {
+            .True, .False, .None => if (self.peek(1) == .@"=") return self.failAt(first, "cannot assign to {s}", .{self.textOf(first)}),
+            .@"**" => {
+                self.at += 1;
+                if (try self.matches(expression) == null or !self.accept(.@"=")) return;
+                if (try self.matches(expression) != null) return self.failAt(first, "cannot assign to keyword argument unpacking", .{});
+                return;
+            },
+            else => {},
+        }
+        if (self.is(.name) and self.peek(1) == .@"=") return self.checkGenerator();
+        const value = try self.matches(expression) orelse return;
+        if (self.is(.@"=")) {
+            return self.failOn(value.*, "expression cannot contain assignment, perhaps you meant \"==\"?", .{});
+        }
+    }
+
+    /// `f(a=b for ...)`.
+    fn checkGenerator(self: *Parser) Error!void {
+        const start = self.at;
+        const first = self.token();
+        defer self.at = start;
+        if (!self.accept(.name) or !self.accept(.@"=")) return;
+        if (try self.matches(expression) != null and try self.matches(comprehensions) != null) {
+            return self.failAt(first, "invalid syntax. Maybe you meant '==' or ':=' instead of '='?", .{});
+        }
+    }
+
+    /// Mistakes in the arguments as a whole.
+    fn checkArguments(self: *Parser) Error!void {
+        const start = self.at;
+        // f(**a, *b)
+        const positional = try self.gather(Expr, positionalArgument);
+        if ((positional.len == 0 or self.accept(.@",")) and try self.matches(keywordArguments) != null and self.is(.@",")) {
+            const comma = self.token();
+            self.at += 1;
+            if (self.is(.@"*") and try self.matches(starredArgument) != null and !self.is(.@"=")) {
+                return self.failAt(comma, "iterable argument unpacking follows keyword argument unpacking", .{});
+            }
+        }
+        // f(a for ..., b)
+        self.at = start;
+        const unparenthesized = "Generator expression must be parenthesized";
+        if (try self.matches(expression)) |element| {
+            if (try self.matches(comprehensions) != null and self.accept(.@",")) {
+                if (self.is(.@")") or try self.matches(argumentList) != null) return self.failOn(element.*, unparenthesized, .{});
+            }
+        }
+        self.at = start;
+        try self.checkGenerator();
+        // f(a, b=)
+        if (try self.matches(argumentList) == null or !self.accept(.@",")) self.at = start;
+        const last = self.token();
+        if (self.is(.name) and self.peek(1) == .@"=" and (self.peek(2) == .@"," or self.peek(2) == .@")")) {
+            return self.failAt(last, "expected argument value expression", .{});
+        }
+        // f(a, b for ...)
+        self.at = start;
+        const found = try self.matches(argumentList) orelse return;
+        const end = self.at;
+        if (try self.matches(comprehensions) != null and found.positional.len > 1) {
+            return self.failOn(found.positional[found.positional.len - 1], unparenthesized, .{});
+        }
+        self.at = end;
+        if (!self.accept(.@",")) return;
+        const behind = self.at;
+        if (try self.matches(expression)) |element| {
+            if (try self.matches(comprehensions) != null) return self.failOn(element.*, unparenthesized, .{});
+        }
+        // f(a=b, c)
+        self.at = behind;
+        if (try self.matches(argumentList) == null) return;
+        for (found.keywords) |keyword| {
+            if (keyword.arg == null) return self.failLast("positional argument follows keyword argument unpacking", .{});
+        }
+        return self.failLast("positional argument follows keyword argument", .{});
+    }
+
+    /// Items with commas in between, as many as there are, for the second run.
+    fn gather(self: *Parser, comptime T: type, comptime rule: fn (*Parser) Error!*const T) Error![]const T {
+        var list: std.ArrayList(T) = .empty;
+        while (try self.matches(rule)) |item| {
+            try list.append(self.arena, item.*);
+            if (!self.accept(.@",")) return list.items;
+        }
+        // The last comma is not one between two items.
+        if (list.items.len != 0) self.at -= 1;
+        return list.items;
     }
 
     fn startsComprehension(self: *Parser) bool {
@@ -1849,16 +2255,21 @@ const Parser = struct {
     fn comprehensions(self: *Parser) Error![]const ast.Comprehension {
         var list: std.ArrayList(ast.Comprehension) = .empty;
         while (self.startsComprehension()) {
-            const is_async = self.accept(.async);
-            try self.expect(.@"for");
-            const variables = try self.loopTarget();
-            try self.expect(.in);
-            const iter = try self.disjunction();
-            var conditions: std.ArrayList(Expr) = .empty;
-            while (self.accept(.@"if")) try conditions.append(self.arena, (try self.disjunction()).*);
-            try list.append(self.arena, .{ .target = variables, .iter = iter, .ifs = conditions.items, .is_async = is_async });
+            const next = if (self.second) try self.matches(comprehension) orelse break else try self.comprehension();
+            try list.append(self.arena, next);
         }
-        return list.items;
+        return if (list.items.len == 0) error.Syntax else list.items;
+    }
+
+    fn comprehension(self: *Parser) Error!ast.Comprehension {
+        const is_async = self.accept(.async);
+        try self.expect(.@"for");
+        const variables = try self.loopTarget(true);
+        try self.expect(.in);
+        const iter = try self.disjunction();
+        var conditions: std.ArrayList(Expr) = .empty;
+        while (self.accept(.@"if")) try conditions.append(self.arena, (try self.following(disjunction) orelse break).*);
+        return .{ .target = variables, .iter = iter, .ifs = conditions.items, .is_async = is_async };
     }
 
     fn atom(self: *Parser) Error!*const Expr {
@@ -1879,7 +2290,7 @@ const Parser = struct {
                     error.Invalid => return self.raise("SyntaxError", start.line, 0, "{s}", .{message}),
                 };
             },
-            .string, .fstring_start, .tstring_start => return self.strings(),
+            .string, .fstring_start, .tstring_start  => return if (self.second) self.remember(strings, .strings) else self.strings(),
             .@"(" => return self.parentheses(),
             .@"[" => return self.listDisplay(),
             .@"{" => return self.braces(),
@@ -1891,39 +2302,120 @@ const Parser = struct {
 
     /// A tuple, an expression in parentheses or a generator expression.
     fn parentheses(self: *Parser) Error!*const Expr {
+        if (self.second) return self.checkedParentheses();
         const start = self.token();
-        self.at += 1;
+        const first_index = self.at + 1;
+        self.at = first_index;
         if (self.accept(.@")")) return self.expr(self.from(start), .{ .Tuple = .{ .elts = &.{}, .ctx = .Load } });
         if (self.is(.yield)) {
             const value = try self.yieldExpression();
             try self.expect(.@")");
             return value;
         }
-        if (self.diagnose and self.is(.@"**")) {
-            const stars = self.token();
-            self.at += 1;
-            if (try self.matches(expression) != null and self.is(.@")")) {
-                return self.failAt(stars, "cannot use double starred expression here", .{});
-            }
-            return error.Syntax;
-        }
+        const star = self.is(.@"*");
         const first = try self.starNamedExpression();
-        if (self.startsComprehension()) {
+        if (!self.is(.@",") and !(self.is(.@")") and !star)) {
+            // Only in front of `for`, more than a `bitwise_or` can be starred.
+            if (star and !self.startsComprehension()) self.at = first_index;
+            const element = if (self.at == first_index) try self.starredArgument() else first;
             const generators = try self.comprehensions();
             try self.expect(.@")");
-            return self.expr(self.from(start), .{ .GeneratorExp = .{ .elt = first, .generators = generators } });
+            return self.expr(self.from(start), .{ .GeneratorExp = .{ .elt = element, .generators = generators } });
         }
-        if (!self.is(.@",")) {
-            if (first.kind == .Starred and self.tokens.list[self.indexOf(start) + 1].kind == .@"*") {
-                if (!self.diagnose or !self.is(.@")")) return error.Syntax;
-                return self.failOn(first.*, "cannot use starred expression here", .{});
-            }
-            try self.expect(.@")");
-            return first;
-        }
+        if (self.accept(.@")")) return first;
         const elements = try self.moreElements(first, .@")");
         try self.expect(.@")");
         return self.expr(self.from(start), .{ .Tuple = .{ .elts = elements, .ctx = .Load } });
+    }
+
+    fn checkedParentheses(self: *Parser) Error!*const Expr {
+        const first = self.at;
+        if (try self.matches(generatorExpression)) |generator| return generator;
+        if (try self.matches(tuple)) |found| return found;
+        self.at += 1;
+        const inner = if (self.is(.yield)) try self.matches(yieldExpression) else try self.matches(namedExpression);
+        if (inner) |value| {
+            if (self.accept(.@")")) return value;
+        }
+        if (self.diagnose) {
+            self.at = first + 1;
+            const place = self.token();
+            if (self.is(.@"*") and try self.matches(starredArgument) != null and self.is(.@")")) {
+                return self.failAt(place, "cannot use starred expression here", .{});
+            }
+            self.at = first + 1;
+            if (self.accept(.@"**") and try self.matches(expression) != null and self.is(.@")")) {
+                return self.failAt(place, "cannot use double starred expression here", .{});
+            }
+        }
+        return error.Syntax;
+    }
+
+    fn tuple(self: *Parser) Error!*const Expr {
+        const start = self.token();
+        self.at += 1;
+        const elements = try self.gather(Expr, listElement);
+        const comma = elements.len != 0 and self.accept(.@",");
+        try self.expect(.@")");
+        if (elements.len == 1 and !comma) return error.Syntax;
+        return self.expr(self.from(start), .{ .Tuple = .{ .elts = elements, .ctx = .Load } });
+    }
+
+    fn generatorExpression(self: *Parser) Error!*const Expr {
+        const start = self.token();
+        const first = self.at;
+        self.at += 1;
+        if (try self.matches(generatorElement)) |found| {
+            if (try self.matches(comprehensions)) |generators| {
+                if (self.accept(.@")")) return self.expr(self.from(start), .{ .GeneratorExp = .{ .elt = found, .generators = generators } });
+            }
+        }
+        self.at = first;
+        if (self.diagnose) try self.checkComprehension();
+        return error.Syntax;
+    }
+
+    fn generatorElement(self: *Parser) Error!*const Expr {
+        if (self.is(.@"*")) return self.starredArgument();
+        if (self.is(.name) and self.peek(1) == .@":=") return self.assignmentExpression();
+        const value = try self.expression();
+        return if (self.is(.@":=")) error.Syntax else value;
+    }
+
+    /// An element of a tuple, a list or a set in the second run.
+    fn listElement(self: *Parser) Error!*const Expr {
+        if (self.diagnose) {
+            const start = self.at;
+            const stars = self.token();
+            if (self.accept(.@"**") and try self.matches(bitwiseOr) != null) return self.failAt(stars, "cannot use dict unpacking here", .{});
+            self.at = start;
+            try self.checkUnpacking();
+        }
+        return self.starNamedExpression();
+    }
+
+    /// Mistakes in a comprehension, from its bracket on.
+    fn checkComprehension(self: *Parser) Error!void {
+        const start = self.at;
+        const open = self.peek(0);
+        defer self.at = start;
+        self.at += 1;
+        const stars = self.token();
+        if (open != .@"{" and self.accept(.@"**")) {
+            if (try self.matches(expression) == null or try self.matches(comprehensions) == null) return;
+            return self.failAt(stars, "cannot use dict unpacking in {s}", .{if (open == .@"[") "list comprehension" else "generator expression"});
+        }
+        if (open == .@"(") return;
+        const first = try self.matches(starNamedExpression) orelse return;
+        if (!self.accept(.@",")) return;
+        const rest = self.at;
+        if ((try self.gather(Expr, starNamedExpression)).len != 0) {
+            _ = self.accept(.@",");
+            if (try self.matches(comprehensions) == null) self.at = rest;
+        }
+        if (self.at != rest or try self.matches(comprehensions) != null) {
+            return self.failOn(first.*, "did you forget parentheses around the comprehension target?", .{});
+        }
     }
 
     /// The rest of the elements in brackets, from the comma after the first one.
@@ -1932,23 +2424,13 @@ const Parser = struct {
         try list.append(self.arena, first.*);
         while (self.accept(.@",")) {
             if (self.is(end)) break;
-            if (self.diagnose and list.items.len == 1 and end != .@")" and self.startsComprehension()) try self.checkTarget(first.*);
             try list.append(self.arena, (try self.starNamedExpression()).*);
         }
-        if (self.diagnose and end != .@")" and self.startsComprehension()) try self.checkTarget(first.*);
         return list.items;
     }
 
-    /// `[a, b for ...]`.
-    fn checkTarget(self: *Parser, first: Expr) Error!void {
-        const start = self.at;
-        if (try self.matches(comprehensions) != null) {
-            return self.failOn(first, "did you forget parentheses around the comprehension target?", .{});
-        }
-        self.at = start;
-    }
-
     fn listDisplay(self: *Parser) Error!*const Expr {
+        if (self.second) return self.checkedList();
         const start = self.token();
         self.at += 1;
         if (self.accept(.@"]")) return self.expr(self.from(start), .{ .List = .{ .elts = &.{}, .ctx = .Load } });
@@ -1963,14 +2445,36 @@ const Parser = struct {
         return self.expr(self.from(start), .{ .List = .{ .elts = list, .ctx = .Load } });
     }
 
+    fn checkedList(self: *Parser) Error!*const Expr {
+        const start = self.token();
+        const first = self.at;
+        self.at += 1;
+        if (try self.matches(starNamedExpression)) |found| {
+            if (try self.matches(comprehensions)) |generators| {
+                if (self.accept(.@"]")) return self.expr(self.from(start), .{ .ListComp = .{ .elt = found, .generators = generators } });
+            }
+        }
+        self.at = first;
+        if (self.diagnose) try self.checkComprehension();
+        self.at += 1;
+        const list = try self.gather(Expr, listElement);
+        if (list.len != 0) _ = self.accept(.@",");
+        try self.expect(.@"]");
+        return self.expr(self.from(start), .{ .List = .{ .elts = list, .ctx = .Load } });
+    }
+
     /// A dictionary or a set, or a comprehension of one.
     fn braces(self: *Parser) Error!*const Expr {
+        if (self.second) return self.checkedBraces();
         const start = self.token();
         self.at += 1;
         if (self.accept(.@"}")) return self.expr(self.from(start), .{ .Dict = .{ .keys = &.{}, .values = &.{} } });
+        var keys: std.ArrayList(?*const Expr) = .empty;
+        var values: std.ArrayList(Expr) = .empty;
         if (!self.is(.@"**")) {
+            const named = self.is(.name) and self.peek(1) == .@":=";
             const first = try self.starNamedExpression();
-            if (first.kind == .Starred or !self.is(.@":")) {
+            if (first.kind == .Starred or named or !self.is(.@":")) {
                 if (self.startsComprehension()) {
                     const generators = try self.comprehensions();
                     try self.expect(.@"}");
@@ -1980,43 +2484,148 @@ const Parser = struct {
                 try self.expect(.@"}");
                 return self.expr(self.from(start), .{ .Set = .{ .elts = list } });
             }
-            self.at = self.indexOf(start) + 1;
-        }
-        var keys: std.ArrayList(?*const Expr) = .empty;
-        var values: std.ArrayList(Expr) = .empty;
-        while (!self.is(.@"}")) {
-            var key: ?*const Expr = null;
-            var value: *const Expr = undefined;
-            if (self.accept(.@"**")) {
-                value = try self.bitwiseOr();
-            } else {
-                key = try self.expression();
-                if (!self.accept(.@":")) {
-                    if (!self.diagnose or keys.items.len == 0) return error.Syntax;
-                    return self.failAt(self.previous(), "':' expected after dictionary key", .{});
-                }
-                if (self.diagnose) {
-                    if (self.is(.@"}") or self.is(.@",")) return self.failAt(self.previous(), "expression expected after dictionary key and ':'", .{});
-                    if (self.is(.@"*")) {
-                        const star = self.token();
-                        self.at += 1;
-                        if (try self.matches(bitwiseOr) != null) return self.failAt(star, "cannot use a starred expression in a dictionary value", .{});
-                        return error.Syntax;
-                    }
-                }
-                value = try self.expression();
-            }
-            if (keys.items.len == 0 and self.startsComprehension()) {
+            self.at += 1;
+            const value = try self.expression();
+            if (self.startsComprehension()) {
                 const generators = try self.comprehensions();
                 try self.expect(.@"}");
-                return self.expr(self.from(start), .{ .DictComp = .{ .key = key orelse value, .value = if (key == null) null else value, .generators = generators } });
+                return self.expr(self.from(start), .{ .DictComp = .{ .key = first, .value = value, .generators = generators } });
             }
-            try keys.append(self.arena, key);
+            try keys.append(self.arena, first);
             try values.append(self.arena, value.*);
+            if (!self.accept(.@",") and !self.is(.@"}")) return error.Syntax;
+        }
+        while (!self.is(.@"}")) {
+            const before = self.at;
+            const pair = try self.dictionaryItem();
+            if (!self.is(.@",") and !self.is(.@"}") and pair.key == null and keys.items.len == 0) {
+                // Only in front of `for`, more than a `bitwise_or` can be unpacked.
+                self.at = before + 1;
+                const value = try self.expression();
+                const generators = try self.comprehensions();
+                try self.expect(.@"}");
+                return self.expr(self.from(start), .{ .DictComp = .{ .key = value, .value = null, .generators = generators } });
+            }
+            try keys.append(self.arena, pair.key);
+            try values.append(self.arena, pair.value.*);
             if (!self.accept(.@",")) break;
         }
         try self.expect(.@"}");
         return self.expr(self.from(start), .{ .Dict = .{ .keys = keys.items, .values = values.items } });
+    }
+
+    const Item = struct { key: ?*const Expr, value: *const Expr };
+
+    /// `key: value` or `**value`.
+    fn dictionaryItem(self: *Parser) Error!*const Item {
+        if (self.accept(.@"**")) return self.create(Item{ .key = null, .value = try self.bitwiseOr() });
+        const key = try self.expression();
+        try self.expect(.@":");
+        return self.create(Item{ .key = key, .value = try self.expression() });
+    }
+
+    fn checkedBraces(self: *Parser) Error!*const Expr {
+        const start = self.token();
+        const first = self.at;
+        self.at += 1;
+        const unpacked = self.accept(.@"**");
+        const item: ?Item = if (unpacked)
+            if (try self.matches(expression)) |value| .{ .key = value, .value = undefined } else null
+        else if (try self.matches(dictionaryItem)) |item| item.* else null;
+        if (item) |found| {
+            if (try self.matches(comprehensions)) |generators| {
+                if (self.accept(.@"}")) return self.expr(self.from(start), .{ .DictComp = .{
+                    .key = found.key.?,
+                    .value = if (unpacked) null else found.value,
+                    .generators = generators,
+                } });
+            }
+        }
+        self.at = first + 1;
+        if (try self.matches(starNamedExpression)) |found| {
+            if (try self.matches(comprehensions)) |generators| {
+                if (self.accept(.@"}")) return self.expr(self.from(start), .{ .SetComp = .{ .elt = found, .generators = generators } });
+            }
+        }
+        self.at = first;
+        if (self.diagnose) try self.checkComprehension();
+        self.at += 1;
+        const items = try self.gather(Item, dictionaryItem);
+        const end = self.at;
+        if (items.len != 0) _ = self.accept(.@",");
+        if (self.accept(.@"}")) {
+            const keys = try self.arena.alloc(?*const Expr, items.len);
+            const values = try self.arena.alloc(Expr, items.len);
+            for (keys, values, items) |*key, *value, pair| {
+                key.* = pair.key;
+                value.* = pair.value.*;
+            }
+            return self.expr(self.from(start), .{ .Dict = .{ .keys = keys, .values = values } });
+        }
+        if (self.diagnose) {
+            self.at = first + 1;
+            try self.checkItem(false);
+            self.at = end;
+            if (items.len != 0 and self.accept(.@",")) try self.checkItem(true);
+            self.at = first + 1;
+            if (try self.matches(expression) != null and self.is(.@":") and (self.peek(1) == .@"}" or self.peek(1) == .@",")) {
+                return self.failAt(self.token(), "expression expected after dictionary key and ':'", .{});
+            }
+        }
+        self.at = first + 1;
+        const list = try self.gather(Expr, listElement);
+        if (list.len == 0) return error.Syntax;
+        _ = self.accept(.@",");
+        try self.expect(.@"}");
+        return self.expr(self.from(start), .{ .Set = .{ .elts = list } });
+    }
+
+    /// Mistakes in an item of a dictionary. Only behind the first item it is
+    /// clear that this is no set.
+    fn checkItem(self: *Parser, dictionary: bool) Error!void {
+        const start = self.at;
+        const first = self.token();
+        defer self.at = start;
+        if (dictionary) {
+            if (try self.matches(expression)) |key| {
+                if (!self.is(.@":")) {
+                    const end: ast.Position = .{ .lineno = key.position.end_lineno, .col_offset = key.position.end_col_offset, .end_lineno = 0, .end_col_offset = 0 };
+                    return self.raise("SyntaxError", key.position.lineno, self.characters(end) -| 1, "':' expected after dictionary key", .{});
+                }
+                try self.checkValue();
+                if (self.peek(1) == .@"}" or self.peek(1) == .@",") return self.failAt(self.token(), "expression expected after dictionary key and ':'", .{});
+            }
+            self.at = start;
+        }
+        if (self.is(.@"*") or self.is(.@"**")) {
+            const double = self.accept(.@"**");
+            if (double) {
+                const inner = self.token();
+                if (try self.matches(expression)) |value| {
+                    if (value.kind == .IfExp and value.position.lineno == inner.line and value.position.col_offset == inner.column) {
+                        return self.failAt(first, "invalid double starred expression. Did you forget to wrap the conditional expression in parentheses?", .{});
+                    }
+                }
+                self.at = start;
+            }
+            self.at = start + 1;
+            if (try self.matches(bitwiseOr) != null and self.accept(.@":") and try self.matches(expression) != null) {
+                return self.failAt(first, "cannot use {s} in a dictionary key", .{if (double) "dict unpacking" else "a starred expression"});
+            }
+            return;
+        }
+        if (try self.matches(expression) != null and self.is(.@":")) try self.checkValue();
+    }
+
+    /// `:` and a value with stars.
+    fn checkValue(self: *Parser) Error!void {
+        const start = self.at;
+        defer self.at = start;
+        self.at += 1;
+        const stars = self.token();
+        if (!self.accept(.@"*") and !self.accept(.@"**")) return;
+        if (try self.matches(bitwiseOr) == null) return;
+        return self.failAt(stars, "cannot use {s} in a dictionary value", .{if (stars.kind == .@"*") "a starred expression" else "dict unpacking"});
     }
 
     // Strings.
@@ -2027,45 +2636,48 @@ const Parser = struct {
     /// Strings that follow each other are one.
     fn strings(self: *Parser) Error!*const Expr {
         const start = self.token();
-        const first = self.at;
         var formatted = false;
-        var template = false;
-        var plain = false;
-        var is_bytes = false;
+        var has_bytes = false;
+        var has_text = false;
         var values: std.ArrayList(Expr) = .empty;
         var text: Text = .{};
+        const template = self.is(.tstring_start);
+        var last = start;
         while (true) {
             const token_ = self.token();
-            switch (self.peek(0)) {
-                .string => {
-                    const content = self.textOf(token_);
-                    const quote = std.mem.findAny(u8, content, "'\"").?;
-                    const has_bytes = std.mem.findAny(u8, content[0..quote], "bB") != null;
-                    if (self.at != first and (has_bytes != is_bytes)) {
-                        return self.failAt(start, "cannot mix bytes and nonbytes literals", .{});
-                    }
-                    is_bytes = has_bytes;
-                    plain = true;
-                    const value = try self.stringValue(token_, content, quote, is_bytes);
-                    self.at += 1;
-                    if (!text.used and content[0] == 'u') text.kind = "u";
-                    try self.join(&text, value, self.from(token_));
-                },
-                .fstring_start, .tstring_start => |kind| {
-                    if (is_bytes) return self.failAt(start, "cannot mix bytes and nonbytes literals", .{});
-                    if (kind == .tstring_start) template = true else formatted = true;
-                    try self.formattedString(&values, &text);
-                },
+            const kind = self.peek(0);
+            switch (kind) {
+                .string, .fstring_start, .tstring_start => {},
                 else => break,
             }
+            if ((kind == .tstring_start) != template) {
+                if (!self.diagnose) break;
+                // The string has to be complete.
+                if (kind != .string) {
+                    var ignored: Text = .{};
+                    try self.formattedString(&values, &ignored);
+                }
+                return self.failAt(last, "cannot mix t-string literals with string or bytes literals", .{});
+            }
+            last = token_;
+            if (kind != .string) {
+                formatted = true;
+                has_text = true;
+                try self.formattedString(&values, &text);
+                continue;
+            }
+            const content = self.textOf(token_);
+            const quote = std.mem.findAny(u8, content, "'\"").?;
+            const is_bytes = std.mem.findAny(u8, content[0..quote], "bB") != null;
+            if (is_bytes) has_bytes = true else has_text = true;
+            const value = try self.stringValue(token_, content, quote, is_bytes);
+            self.at += 1;
+            if (!text.used and content[0] == 'u') text.kind = "u";
+            try self.join(&text, value, self.from(token_));
         }
-        if (template and (plain or formatted)) {
-            return self.failAt(start, "cannot mix t-string literals with string or bytes literals", .{});
-        }
-        if (is_bytes) return self.expr(self.from(start), .{ .Constant = .{ .value = .{ .bytes = text.value.items }, .kind = null } });
-        if (!formatted and !template) {
-            return self.expr(self.from(start), .{ .Constant = .{ .value = .{ .str = text.value.items }, .kind = text.kind } });
-        }
+        if (has_bytes and has_text) return self.failLast("cannot mix bytes and nonbytes literals", .{});
+        if (has_bytes) return self.expr(self.from(start), .{ .Constant = .{ .value = .{ .bytes = text.value.items }, .kind = null } });
+        if (!formatted) return self.expr(self.from(start), .{ .Constant = .{ .value = .{ .str = text.value.items }, .kind = text.kind } });
         try self.flush(&values, &text);
         const position = self.from(start);
         return self.expr(position, if (template) .{ .TemplateStr = .{ .values = values.items } } else .{ .JoinedStr = .{ .values = values.items } });
@@ -2136,11 +2748,12 @@ const Parser = struct {
         self.at += 1;
         if (self.diagnose) switch (self.peek(0)) {
             .@"=", .@"!", .@":", .@"}" => return self.failAt(self.token(), "{c}-string: valid expression required before '{s}'", .{ prefix, self.textOf(self.token()) }),
-            else => if (!self.startsExpression()) {
-                return self.failAt(self.token(), "{c}-string: expecting a valid expression after '{{'", .{prefix});
-            },
+            else => {},
         };
-        const value = try self.annotatedValue();
+        const value = if (self.second) try self.matches(annotatedValue) orelse {
+            if (!self.diagnose) return error.Syntax;
+            return self.failAt(self.token(), "{c}-string: expecting a valid expression after '{{'", .{prefix});
+        } else try self.annotatedValue();
         const after = self.token();
         const debug = self.accept(.@"=");
         const debug_end = self.token();

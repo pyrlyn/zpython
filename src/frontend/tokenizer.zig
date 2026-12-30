@@ -24,6 +24,8 @@ pub const Kind = enum {
     tstring_start,
     tstring_middle,
     tstring_end,
+    /// The place of `Tokens.stop`.
+    stop,
     /// A character that no token starts with, such as `$`.
     unknown,
 
@@ -81,7 +83,6 @@ pub const Kind = enum {
     @"==",
     @"!=",
     /// Python 2's `!=`, which nothing accepts.
-    @"<>",
     @"<",
     @"<=",
     @">",
@@ -158,7 +159,7 @@ pub const Tokens = struct {
     list: []const Token,
     /// Text that belongs to no token, for the source of an expression in an f-string.
     comments: []const Range,
-    /// Without it, `end` is the last token.
+    /// Set if the last token is a `stop` and not an `end`.
     stop: ?Stop,
 };
 
@@ -189,12 +190,25 @@ pub fn tokenize(arena: Allocator, source: []const u8, invalid: ?Failure) Allocat
         if (try tokenizer.unclosed()) |open| stop = .{ .failure = open.failure, .early = open };
     }
     if (invalid) |failure| {
+        if (tokenizer.tokens.getLastOrNull()) |last| {
+            if (last.kind == .end) _ = tokenizer.tokens.pop();
+        }
         if (tokenizer.ended or stop == null) stop = .{ .failure = failure, .early = .{ .failure = failure, .line = 0 } };
     }
     if (stop) |*found| {
         // A mistake inside of the braces of an f-string is more likely than a
         // brace that is missing.
         if (tokenizer.mode > 0) found.early = null;
+        try tokenizer.tokens.append(arena, .{
+            .kind = .stop,
+            .start = tokenizer.start,
+            .end = tokenizer.start,
+            .line = tokenizer.line,
+            .column = tokenizer.start - @min(tokenizer.line_start, tokenizer.start),
+            .end_line = tokenizer.line,
+            .end_column = 0,
+            .level = tokenizer.level,
+        });
     }
     return .{ .list = tokenizer.tokens.items, .comments = tokenizer.comments.items, .stop = stop };
 }
@@ -302,10 +316,11 @@ const Tokenizer = struct {
     fn addEnd(self: *Tokenizer) Error!void {
         if (self.source.len != 0) {
             self.at -= 1;
+            self.line -= 1;
+            self.line_start = if (std.mem.findScalarLast(u8, self.source[0..self.at], '\n')) |newline| @intCast(newline + 1) else 0;
             self.start = self.at;
-            self.start_line = self.line - 1;
-            const line_start = if (std.mem.findScalarLast(u8, self.source[0..self.at], '\n')) |newline| newline + 1 else 0;
-            self.start_column = self.at - @as(u32, @intCast(line_start));
+            self.start_line = self.line;
+            self.start_column = self.at - self.line_start;
         }
         try self.add(.end);
     }
@@ -351,7 +366,8 @@ const Tokenizer = struct {
         }
         while (true) {
             while (self.at_(0, isSpace)) self.at += 1;
-            self.begin();
+            // An error at the end of a line points at the comment in front of it.
+            if (self.peek(0) != '\n' or self.level > 0 or self.at == 0 or !self.behindComment()) self.begin();
             const c = self.peek(0) orelse {
                 if (self.level == 0) try self.addEnd();
                 return false;
@@ -387,6 +403,11 @@ const Tokenizer = struct {
         }
     }
 
+    fn behindComment(self: *Tokenizer) bool {
+        const comment = self.comments.getLastOrNull() orelse return false;
+        return comment.end == self.at;
+    }
+
     /// After a backslash.
     fn continuation(self: *Tokenizer) Error!void {
         if (self.peek(0) != '\n') {
@@ -398,7 +419,9 @@ const Tokenizer = struct {
         if (self.peek(0) == null) {
             if (self.level > 0) return;
             self.yields = true;
-            return self.failAt("SyntaxError", self.line - 1, 0, "unexpected EOF while parsing", .{});
+            const text_ = self.source[0 .. self.at - 1];
+            const line_start = if (std.mem.findScalarLast(u8, text_, '\n')) |newline| newline + 1 else 0;
+            return self.failAt("SyntaxError", self.line - 1, countCharacters(text_[line_start..]) + 1, "unexpected EOF while parsing", .{});
         }
     }
 
@@ -446,10 +469,8 @@ const Tokenizer = struct {
             self.indents[self.indent] = width;
             try self.add(.indent);
         } else {
-            while (self.indent > 0 and width.column < self.indents[self.indent].column) {
-                self.indent -= 1;
-                try self.add(.dedent);
-            }
+            const deepest = self.indent;
+            while (self.indent > 0 and width.column < self.indents[self.indent].column) self.indent -= 1;
             const outer = self.indents[self.indent];
             if (width.column != outer.column) {
                 const rest = self.source[self.line_start..];
@@ -458,6 +479,7 @@ const Tokenizer = struct {
                 return self.failAt("IndentationError", self.line, countCharacters(rest[0..length]) + 1, "unindent does not match any outer indentation level", .{});
             }
             if (width.other != outer.other) return self.inconsistent();
+            for (self.indent..deepest) |_| try self.add(.dedent);
         }
     }
 
@@ -490,7 +512,8 @@ const Tokenizer = struct {
                     const pairs = .{ .{ "u", "b" }, .{ "u", "r" }, .{ "u", "f" }, .{ "u", "t" }, .{ "b", "f" }, .{ "b", "t" }, .{ "f", "t" } };
                     inline for (pairs) |pair| {
                         if (@field(seen, pair[0]) and @field(seen, pair[1])) {
-                            return self.fail("'{s}' and '{s}' prefixes are incompatible", pair);
+                            self.at = self.start;
+                            return self.failAt("SyntaxError", self.line, countCharacters(self.source[self.line_start..self.start]) + 1, "'{s}' and '{s}' prefixes are incompatible", pair);
                         }
                     }
                     if (!seen.f and !seen.t) return self.string();
@@ -547,6 +570,9 @@ const Tokenizer = struct {
             } else if (sign) {
                 self.at += 2;
                 return self.fail("invalid decimal literal", .{});
+            } else {
+                // As in `0else`. CPython then does not look for zeros in front.
+                return self.endOfNumber("decimal");
             }
         }
         if (self.peek(0) == 'j' or self.peek(0) == 'J') {
@@ -597,7 +623,8 @@ const Tokenizer = struct {
         const c = self.peek(0) orelse return;
         const rest = self.source[self.at..];
         for ([_][]const u8{ "and", "else", "for", "if", "in", "is", "or", "not" }) |keyword| {
-            if (std.mem.startsWith(u8, rest, keyword)) return;
+            // CPython looks at no more than two letters of the short ones with an i.
+            if (std.mem.startsWith(u8, rest, keyword) and (keyword[0] == 'i' or !self.at_(@intCast(keyword.len), isNameByte))) return;
         }
         if (c < 0x80 and isNameByte(c)) return self.fail("invalid " ++ kind ++ " literal", .{});
     }
@@ -638,7 +665,7 @@ const Tokenizer = struct {
                     return self.fail("unterminated triple-quoted string literal (detected at line {d})", .{lastLine(line, c)});
                 }
                 return self.fail("unterminated string literal (detected at line {d}){s}", .{
-                    line, if (escaped_quote) "; perhaps you escaped the end quote?" else "",
+                    lastLine(line, c), if (escaped_quote) "; perhaps you escaped the end quote?" else "",
                 });
             }
             _ = self.take();

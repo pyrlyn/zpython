@@ -214,7 +214,7 @@ const Builder = struct {
     fn build(self: *Builder, tree: ast.Module) Error!Table {
         self.module = try self.newScope(.module, "top", 0);
         self.current = self.module;
-        const imports = try self.futureImports(tree.body);
+        const imports = self.futureImports(tree.body);
         try self.visit(tree.body[0..imports]);
         self.future_imports_allowed = false;
         try self.visit(tree.body[imports..]);
@@ -222,40 +222,20 @@ const Builder = struct {
         return .{ .module = self.module, .of_node = self.of_node };
     }
 
-    /// Reads the features at the start of the file and returns the number of
-    /// statements up to there.
-    fn futureImports(self: *Builder, body: []const ast.Stmt) Error!usize {
-        const Feature = enum {
-            nested_scopes,
-            generators,
-            division,
-            absolute_import,
-            with_statement,
-            print_function,
-            unicode_literals,
-            barry_as_FLUFL,
-            generator_stop,
-            annotations,
-        };
+    /// Counts the statements in front of the code that is not from the future.
+    /// The parser knows that the features exist.
+    fn futureImports(self: *Builder, body: []const ast.Stmt) usize {
         for (body, 0..) |stmt, i| switch (stmt.kind) {
             .Expr => |docstring| if (i != 0 or docstring.value.kind != .Constant or docstring.value.kind.Constant.value != .str) return i,
             .ImportFrom => |import| {
-                if (!isFuture(import)) return i;
-                if (import.is_lazy) return self.fail(stmt.position, "lazy from __future__ import is not allowed", .{});
+                if (!import.isFuture()) return i;
                 for (import.names) |alias| {
-                    if (std.mem.eql(u8, alias.name, "braces")) return self.fail(alias.position, "not a chance", .{});
-                    const feature = std.meta.stringToEnum(Feature, alias.name) orelse
-                        return self.fail(alias.position, "future feature {s} is not defined", .{alias.name});
-                    if (feature == .annotations) self.postponed_annotations = true;
+                    if (std.mem.eql(u8, alias.name, "annotations")) self.postponed_annotations = true;
                 }
             },
             else => return i,
         };
         return body.len;
-    }
-
-    fn isFuture(import: ast.Stmt.ImportFrom) bool {
-        return import.level == 0 and std.mem.eql(u8, import.module orelse "", "__future__");
     }
 
     // Scopes.
@@ -494,7 +474,7 @@ const Builder = struct {
             },
             .ImportFrom => |import| {
                 if (import.is_lazy) try self.checkLazy("from ... import", at);
-                if (isFuture(import) and !self.future_imports_allowed)
+                if (import.isFuture() and !self.future_imports_allowed)
                     return self.fail(at, "from __future__ imports must occur at the beginning of the file", .{});
                 for (import.names) |alias| {
                     if (!std.mem.eql(u8, alias.name, "*")) {
