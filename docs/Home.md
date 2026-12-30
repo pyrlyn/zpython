@@ -22,6 +22,7 @@ vault. The repository root is the vault; notes live in `docs/`.
 ## Design
 
 - [[Architecture]]: what is built today and the planned pipeline.
+- [[zgc]]: how the two memory modes use zgc, the object header, and what zgc lacks for Python.
 - [[Modules]]: what each directory and file of the repository holds.
 - [PLAN.md](../PLAN.md): the design, the decisions, the open questions, the phases and the list
   of tasks. It is the source of truth for the design.

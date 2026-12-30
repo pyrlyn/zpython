@@ -46,6 +46,7 @@ the same.
 |---|---|---|
 | `build` | `zig build` | builds and installs `zig-out/bin/zpython` |
 | `test` | `zig build test` | runs all tests |
+| – | `zig build test-gc` | tests the object contract with [[zgc]] in both memory modes; `-Dmemory=gc` or `-Dmemory=arc` in one |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
 | `ci` | `zig build ci` | `fmt-check`, then the build, then `test` |
@@ -57,7 +58,7 @@ described in [[Usage]].
 
 ## Test
 
-`zig build test` runs four things:
+`zig build test` runs these checks:
 
 - the unit tests in [src/main.zig](../src/main.zig): help, a missing command, the version output,
   an unknown command and an extra argument;
@@ -66,7 +67,8 @@ described in [[Usage]].
 - `zpython frob`, run from the built executable, which must print the unknown-command message to
   stderr and exit with code 2;
 - `python3` from `PATH`, which must report the language version `3.15`. CPython is the reference
-  for later tests, so the build fails when another version is first on `PATH`.
+  for later tests, so the build fails when another version is first on `PATH`;
+- `zig build test-gc`, the object contract in both memory modes ([[zgc]]).
 
 The differential tests against CPython that PLAN.md §9 describes do not exist yet; `test/run/` is
 an empty placeholder.
