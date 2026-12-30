@@ -1,9 +1,9 @@
 ---
-status: todo
+status: in progress
 priority: P0
 complexity: 2
-readiness: 0%
-agent:
+readiness: 5%
+agent: anthropic / claude-opus-5-6
 ---
 
 # T8. Syntax trees from CPython's `ast`
@@ -28,3 +28,14 @@ Phase: 1, Frontend and MIR. Depends on: [T2](../T2/task.md).
 - `zpython` says clearly that it needs the pinned CPython when that is missing.
 
 Check: `mise run test-parser`, which compares with CPython over `Lib/`.
+
+## Execution plan
+
+1. `docs/ast-format.md`: a binary preorder format. Every node starts with the number of its class, 0 stands for `None`, integers are LEB128, strings and lists carry their length.
+2. `src/frontend/ast_export.py`: `ast.parse` and one writer that follows `_fields`, so a node cannot be forgotten. Embedded in `zpython` and run as `python3.15 -I -S -c`, so nothing is installed next to the executable and a file named `ast.py` in the current directory is not imported.
+3. `src/frontend/ast.zig`: one Zig type for each class, with CPython's names and field order. `ast_reader.zig` and `ast_dump.zig` walk these types by reflection.
+4. Untrusted input: every list pays for its elements from a budget of the input's length, so memory stays proportional to the input; a depth limit; strings are checked; lists that belong together have equal lengths.
+5. `ast.dump` needs Python's `repr` of strings, bytes, integers, floats and complex numbers, and the table of printable characters.
+6. A developer command, `zpython ast <file>`, prints the dump, the syntax errors and the message about the missing CPython.
+7. `test/parser.py` compares with CPython over the pinned `Lib/`, a file with every node class, every character and random numbers, and files with syntax errors. `mise run test-parser` runs it, and it is part of `test`.
+8. `mise run fuzz-parser` damages exported trees for a given time; `test` runs a short, fixed part of it.
