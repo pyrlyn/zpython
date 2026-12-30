@@ -53,7 +53,7 @@ Not goals before the first release: Windows, running C extensions, removing the 
 | D2 | Two memory modes: GC through zgc, or ARC. | Owner |
 | D3 | All project files are in English. | Owner |
 | D4 | In the JIT, zjit compiles everything fast and LLVM recompiles hot code. Both are fed from one shared IR (MIR); LLVM IR is not translated to zjit. | Owner |
-| D5 | The frontend starts from CPython's `ast`: a script run by the pinned CPython parses the source and hands the tree to zpython (T8). A tokenizer and parser in Zig come later (T49), before `eval` (T36) and the first release, because `eval` needs a parser in the process and an installed zpython must not need Python. Until T49, building or running a program needs the pinned CPython on that machine; the programs that `zpython build` makes never do. Changed on 2026-12-23: the Zig parser no longer comes first. | Owner |
+| D5 | zpython parses Python itself, with a tokenizer and a parser in Zig (T49), because `eval` needs a parser in the process and an installed zpython must not need Python. Before T49, a script run by the pinned CPython parsed the source and handed the tree to zpython (T8); that script stays as the reference for tests. Changed on 2026-12-23: the Zig parser no longer comes first. T49 was done on 2026-12-30. | Owner |
 | D6 | Full Python with a generic path, not a static subset. | Owner, follows from D14 |
 | D7 | Exceptions are error results, not stack unwinding. | Owner |
 | D8 | Optimised code leaves through ordinary exit blocks, not LLVM stack maps. | Default, tested by T7 |
@@ -187,7 +187,7 @@ Seen in zjit at commit `6ace677`: no arithmetic that reports overflow, no atomic
 
 There is no compiler in the executable, so `eval`, `exec` and `compile` raise an error that names the call. Modules imported by a computed name must be added with `--include`. CPython's `dataclasses` and `namedtuple` use `exec` and `eval` themselves, so T37 supplies versions that do not.
 
-The executable does not depend on libLLVM, Python or Zig. LLVM runs only on the machine that builds it, and so does CPython until the parser in Zig exists (D5, T49).
+The executable does not depend on libLLVM, Python or Zig. LLVM runs only on the machine that builds it.
 
 ## 8. Memory modes
 
@@ -224,7 +224,7 @@ Points to know:
 ```
 src/
   main.zig         command line
-  frontend/        reader of CPython's `ast`, tokenizer and parser (T49), scopes, lowering to MIR
+  frontend/        tokenizer and parser (T49), scopes, lowering to MIR
   mir/             data structures, verifier, interpreter, passes
   types/           inference
   codegen/llvm/    LLVM bindings and lowering

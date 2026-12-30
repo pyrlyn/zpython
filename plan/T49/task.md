@@ -1,9 +1,9 @@
 ---
-status: todo
+status: in progress
 priority: P1
 complexity: 4
-readiness: 0%
-agent:
+readiness: 100%
+agent: anthropic / claude-opus-5-6
 ---
 
 # T49. Tokenizer and parser in Zig
@@ -28,3 +28,11 @@ Phase: 5, JIT tiers. Depends on: [T8](../T8/task.md).
 - With no Python on `PATH`, `zpython run` still runs a program and `eval` works in it.
 
 Check: `mise run test-parser`, which compares with CPython over `Lib/`.
+
+## Execution plan
+
+1. `src/frontend/tokenizer.zig`: the whole file into tokens at once, with CPython's rules for indentation, brackets, numbers and f-strings, and its errors. An error here comes before any error of the parser, as in CPython.
+2. `src/frontend/parser.zig`: recursive descent over the tokens, which builds the tree of `ast.zig`. When it fails, a second run with the checks for likely mistakes finds the message, as in CPython.
+3. `src/frontend/literals.zig` and `src/frontend/unicode.zig`: numbers, strings with escapes and `\N{...}`, and names in NFKC. The tables come from the pinned CPython by a script, like `printable.zig`.
+4. `test/parser.py`: the library, the invalid files, and programs with random mistakes, all compared with CPython. The parser gets a fuzzing run of its own.
+5. `zpython ast` and `zpython scopes` use the parser. There is no `run` and no `eval` yet.

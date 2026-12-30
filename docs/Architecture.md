@@ -63,7 +63,7 @@ The components, as the plan names them:
 
 | Component | Role in the plan | Planned location |
 |---|---|---|
-| Frontend | Reader of CPython's `ast`, then a tokenizer and parser in Zig (T49) before `eval` needs one at run time; scopes and lowering to MIR (D5) | `src/frontend/` |
+| Frontend | A tokenizer and a parser in Zig (D5, [[parser]]); scopes and lowering to MIR | `src/frontend/` |
 | MIR | A typed SSA form with block parameters; holds the meaning of Python, ownership and error edges | `src/mir/` |
 | Type inference | Types from annotations and inference; typed code is an addition to the generic path | `src/types/` |
 | LLVM lowering | MIR to LLVM IR, for ahead-of-time builds and the JIT's second tier | `src/codegen/llvm/` |

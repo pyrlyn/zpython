@@ -3,7 +3,7 @@ const builtin = @import("builtin");
 const versions = @import("versions");
 const ast = @import("frontend/ast.zig");
 const ast_dump = @import("frontend/ast_dump.zig");
-const cpython = @import("frontend/cpython.zig");
+const parser = @import("frontend/parser.zig");
 const scopes = @import("frontend/scopes.zig");
 const Writer = std.Io.Writer;
 
@@ -37,6 +37,9 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// Runs one command line, without the program name, and returns the exit code.
+/// Of a Python file. Positions in it are 32 bits wide.
+const max_file = 1 << 30;
+
 /// Memory comes from `arena` and is not freed.
 fn run(arena: std.mem.Allocator, io: std.Io, args: []const []const u8, out: *Writer, err: *Writer) !u8 {
     if (args.len == 0) {
@@ -58,7 +61,14 @@ fn run(arena: std.mem.Allocator, io: std.Io, args: []const []const u8, out: *Wri
     }
     switch (command) {
         .ast, .scopes => {
-            const module = switch (try cpython.parse(arena, io, args[1], err) orelse return 2) {
+            const file = std.Io.Dir.cwd().readFileAlloc(io, args[1], arena, .limited(max_file)) catch |failure| switch (failure) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {
+                    try err.print("zpython: cannot read \"{s}\": {t}\n", .{ args[1], failure });
+                    return 2;
+                },
+            };
+            const module = switch (try parser.parse(arena, file)) {
                 .module => |module| module,
                 .failure => |failure| return report(err, args[1], failure),
             };
@@ -118,6 +128,6 @@ test "unknown commands and extra arguments are errors" {
 
 test {
     _ = ast_dump;
-    _ = cpython;
+    _ = parser;
     _ = scopes;
 }

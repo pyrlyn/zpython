@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const ast = @import("ast.zig");
-const printable = @import("printable.zig");
+const unicode = @import("unicode.zig");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 
@@ -158,7 +158,7 @@ fn string(out: *Writer, text: []const u8) Writer.Error!void {
         const code = std.unicode.wtf8Decode(rest[0..len]) catch unreachable;
         if (code < 0x80) {
             try character(out, @intCast(code), code < 0x7F, quote);
-        } else if (isPrintable(code)) {
+        } else if (unicode.isPrintable(code)) {
             try out.writeAll(rest[0..len]);
         } else if (code <= 0xFF) {
             try out.print("\\x{x:0>2}", .{code});
@@ -188,15 +188,6 @@ fn character(out: *Writer, byte: u8, plain: bool, quote: u8) Writer.Error!void {
             try out.writeByte(byte);
         },
     }
-}
-
-fn isPrintable(code: u21) bool {
-    // An odd number of changes up to here means that the last one was to true.
-    return std.sort.upperBound(u21, &printable.changes, code, struct {
-        fn order(wanted: u21, change: u21) std.math.Order {
-            return std.math.order(wanted, change);
-        }
-    }.order) % 2 == 1;
 }
 
 const testing = std.testing;

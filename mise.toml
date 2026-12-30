@@ -23,7 +23,7 @@ description = "Compare zpython's scopes with CPython's over its library"
 run = "zig build test-scopes"
 
 [tasks.fuzz-parser]
-description = "Read damaged syntax trees for ten minutes"
+description = "Parse damaged programs for ten minutes"
 run = "zig build fuzz-parser"
 
 [tasks.fmt]

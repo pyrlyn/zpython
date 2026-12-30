@@ -10,6 +10,10 @@
 
 const std = @import("std");
 
+/// How deep a tree may be, with the module as the first level. Every later
+/// pass recurses over it, so this limit keeps them within the stack.
+pub const max_depth = 1000;
+
 /// Lines count from 1, columns are byte offsets in the UTF-8 line and count
 /// from 0. The end is exclusive.
 pub const Position = struct {
@@ -168,6 +172,10 @@ pub const Stmt = struct {
         /// How many dots stand before the module.
         level: u32,
         is_lazy: bool,
+
+        pub fn isFuture(import: ImportFrom) bool {
+            return import.level == 0 and std.mem.eql(u8, import.module orelse "", "__future__");
+        }
     };
 
     pub const Names = struct {

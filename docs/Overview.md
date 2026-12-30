@@ -20,7 +20,7 @@ What exists today:
 
 - a build with pinned tools ([[Build]]);
 - the `zpython` executable with `ast`, `help` and `version` ([[Usage]]);
-- exact syntax trees of any Python 3.15 file, from CPython's own parser ([[ast-format]]);
+- a parser for all of Python 3.15, with CPython's syntax trees and error messages ([[parser]]);
 - CI on macOS arm64 and Linux x86-64;
 - the directory layout of the plan, mostly as empty placeholders ([[Modules]]);
 - research documents and the experiments behind their numbers
