@@ -85,7 +85,7 @@ pub fn build(b: *std.Build) void {
     const parser_test = b.addSystemCommand(&.{"python3"});
     parser_test.setName("syntax trees against CPython");
     parser_test.addFileArg(b.path("test/parser.py"));
-    parser_test.addArg("--zpython");
+    parser_test.addArgs(&.{ "--random", "2000", "--zpython" });
     parser_test.addArtifactArg(exe);
     // The library belongs to the CPython on PATH.
     parser_test.has_side_effects = true;
@@ -105,8 +105,8 @@ pub fn build(b: *std.Build) void {
     scopes_test_step.dependOn(&scopes_test.step);
     test_step.dependOn(scopes_test_step);
 
-    // Damaged trees: a fixed number of them in every test run, and for as
-    // long as it takes with `fuzz-parser`.
+    // Damaged programs and damaged trees of the reference: a fixed number of
+    // them in every test run, and for as long as it takes with `fuzz-parser`.
     const fuzz_exe = b.addExecutable(.{
         .name = "ast_fuzz",
         .root_module = b.createModule(.{
@@ -133,12 +133,18 @@ pub fn build(b: *std.Build) void {
         tree.addFileArg(b.path(path));
         tree.step.dependOn(&reference_test.step);
         const file = tree.captureStdOut(.{});
-        fuzz_test.addFileArg(file);
-        fuzz.addFileArg(file);
+        for ([_]*std.Build.Step.Run{ fuzz_test, fuzz }) |run| {
+            run.addFileArg(file);
+            run.addFileArg(b.path(path));
+        }
+    }
+    for ([_]*std.Build.Step.Run{ fuzz_test, fuzz }) |run| {
+        // More of them than of the trees: the parser is what everyone runs.
+        for ([_][]const u8{ "test/parser.py", "test/scopes.py", "src/frontend/unicode.py", "test/parser/grammar.py", "test/parser/grammar.py" }) |path| run.addFileArg(b.path(path));
     }
     fuzz_test.expectExitCode(0);
     parser_test_step.dependOn(&fuzz_test.step);
-    b.step("fuzz-parser", "Read damaged syntax trees for ten minutes").dependOn(&fuzz.step);
+    b.step("fuzz-parser", "Parse damaged programs for ten minutes").dependOn(&fuzz.step);
 
     // Each program in test/run under CPython and under every configuration
     // that this zpython has. The arguments after `--` select programs by name.

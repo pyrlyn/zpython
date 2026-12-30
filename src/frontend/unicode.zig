@@ -148,39 +148,64 @@ fn compose(a: u21, b: u21) ?u21 {
     return if (tables.compositions.find(2, .{ a, b })) |found| @intCast(found[2]) else null;
 }
 
-/// The character with this name, which can be an alias, in any case. The
-/// names are compressed, so each call reads them all.
-pub fn characterOf(arena: Allocator, name: []const u8) Allocator.Error!?u21 {
-    var input: std.Io.Reader = .fixed(@embedFile("unicode_names.bin"));
-    const window = try arena.alloc(u8, std.compress.flate.max_window_len);
-    var names: std.compress.flate.Decompress = .init(&input, .zlib, window);
-    const dash = if (std.mem.findScalarLast(u8, name, '-')) |at| at else name.len;
-    var c: u21 = 0;
-    while (true) {
-        const line = names.reader.takeDelimiter('\n') catch unreachable orelse return null;
-        c += 1;
-        var known = line;
-        if (std.mem.findScalar(u8, line, ';')) |semicolon| {
-            known = line[semicolon + 1 ..];
-            const code = line[0..semicolon];
-            if (std.mem.findScalar(u8, code, '-')) |minus| {
-                if (!std.ascii.eqlIgnoreCase(known, name[0..dash])) continue;
-                const digits = name[@min(dash + 1, name.len)..];
-                // Exactly as CPython writes it: no sign, underscore or zeros in front.
-                if (digits.len < 4 or digits.len > 6 or digits.len > 4 and digits[0] == '0') continue;
-                for (digits) |digit| {
-                    if (!std.ascii.isHex(digit)) break;
-                } else {
-                    const wanted = std.fmt.parseInt(u24, digits, 16) catch unreachable;
-                    if (wanted >= parse(code[0..minus]) and wanted <= parse(code[minus + 1 ..])) return @intCast(wanted);
-                }
-                continue;
-            }
-            c = parse(code);
+/// The names of all characters, with aliases. They are compressed, so the
+/// first question reads them all, and later ones find them in a table.
+pub const Names = struct {
+    /// Empty before the first question.
+    known: std.StringHashMapUnmanaged(u21) = .empty,
+    ranges: std.ArrayList(Range) = .empty,
+
+    /// The names "prefix-code", for the codes from `first` to `last`.
+    const Range = struct { prefix: []const u8, first: u21, last: u21 };
+
+    const compressed = @embedFile("unicode_names.bin");
+    const max_length = 100;
+
+    /// The character with this name, in any case.
+    pub fn find(self: *Names, arena: Allocator, name: []const u8) Allocator.Error!?u21 {
+        if (self.known.count() == 0) try self.read(arena);
+        if (name.len > max_length) return null;
+        var buffer: [max_length]u8 = undefined;
+        const upper = std.ascii.upperString(&buffer, name);
+        if (self.known.get(upper)) |c| return c;
+
+        const dash = std.mem.findScalarLast(u8, upper, '-') orelse return null;
+        const digits = upper[dash + 1 ..];
+        // Exactly as CPython writes it: no sign, underscore or zeros in front.
+        if (digits.len < 4 or digits.len > 6 or digits.len > 4 and digits[0] == '0') return null;
+        for (digits) |digit| if (!std.ascii.isHex(digit)) return null;
+        const c = std.fmt.parseInt(u24, digits, 16) catch unreachable;
+        for (self.ranges.items) |range| {
+            if (c >= range.first and c <= range.last and std.mem.eql(u8, range.prefix, upper[0..dash])) return @intCast(c);
         }
-        if (std.ascii.eqlIgnoreCase(known, name)) return c;
+        return null;
     }
-}
+
+    fn read(self: *Names, arena: Allocator) Allocator.Error!void {
+        var input: std.Io.Reader = .fixed(compressed);
+        var text: std.Io.Writer.Allocating = .init(arena);
+        var stream: std.compress.flate.Decompress = .init(&input, .zlib, &.{});
+        _ = stream.reader.streamRemaining(&text.writer) catch return error.OutOfMemory;
+        try self.known.ensureTotalCapacity(arena, @intCast(std.mem.countScalar(u8, text.written(), '\n')));
+        var c: u21 = 0;
+        var lines = std.mem.tokenizeScalar(u8, text.written(), '\n');
+        while (lines.next()) |line| {
+            c += 1;
+            const semicolon = std.mem.findScalar(u8, line, ';') orelse {
+                self.known.putAssumeCapacity(line, c);
+                continue;
+            };
+            const code = line[0..semicolon];
+            const name = line[semicolon + 1 ..];
+            if (std.mem.findScalar(u8, code, '-')) |minus| {
+                try self.ranges.append(arena, .{ .prefix = name, .first = parse(code[0..minus]), .last = parse(code[minus + 1 ..]) });
+            } else {
+                c = parse(code);
+                self.known.putAssumeCapacity(name, c);
+            }
+        }
+    }
+};
 
 fn parse(code: []const u8) u21 {
     return std.fmt.parseInt(u21, code, 16) catch unreachable;
@@ -216,6 +241,7 @@ test "names are normalized" {
 test "characters by name" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
+    var names: Names = .{};
     for ([_]struct { []const u8, ?u21 }{
         .{ "BULLET", '•' },
         .{ "latin small letter a", 'a' },
@@ -229,5 +255,5 @@ test "characters by name" {
         .{ "HANGUL SYLLABLE HAN", '한' },
         .{ "NO SUCH CHARACTER", null },
         .{ "", null },
-    }) |row| try testing.expectEqual(row[1], try characterOf(arena.allocator(), row[0]));
+    }) |row| try testing.expectEqual(row[1], try names.find(arena.allocator(), row[0]));
 }

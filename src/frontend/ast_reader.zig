@@ -9,9 +9,7 @@ const Allocator = std.mem.Allocator;
 
 pub const magic = "ZPYAST\x01";
 
-/// How deep nodes may nest. Every later pass recurses over the tree, so this
-/// limit is what keeps them within the stack.
-pub const max_depth = 1000;
+const max_depth = ast.max_depth;
 
 pub const Error = error{ InvalidTree, OutOfMemory };
 const ReadError = Error || error{TooDeep};

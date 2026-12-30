@@ -82,7 +82,7 @@ fn decimal(arena: Allocator, digits: []const u8) Allocator.Error![]const u8 {
 
 /// The text of a string between its quotes, or of a part of an f-string. A
 /// lone surrogate is encoded like any other character.
-pub fn string(arena: Allocator, text: []const u8, message: *[]const u8) Error![]const u8 {
+pub fn string(arena: Allocator, names: *unicode.Names, text: []const u8, message: *[]const u8) Error![]const u8 {
     if (std.mem.findScalar(u8, text, '\\') == null) return text;
     var result: std.ArrayList(u8) = try .initCapacity(arena, text.len);
     var at: usize = 0;
@@ -102,13 +102,14 @@ pub fn string(arena: Allocator, text: []const u8, message: *[]const u8) Error![]
             'u' => try hexadecimal(arena, text, start, &at, 4, "truncated \\uXXXX escape", message),
             'U' => try hexadecimal(arena, text, start, &at, 8, "truncated \\UXXXXXXXX escape", message),
             'N' => named: {
-                const end = if (at < text.len and text[at] == '{') std.mem.findScalarPos(u8, text, at, '}') else null;
+                if (at == text.len or text[at] != '{') return invalid(arena, text, start, at, "malformed \\N character escape", message);
+                const end = std.mem.findScalarPos(u8, text, at, '}');
                 if (end == null or end == at + 1) {
                     return invalid(arena, text, start, end orelse text.len, "malformed \\N character escape", message);
                 }
                 const name = text[at + 1 .. end.?];
                 at = end.? + 1;
-                break :named try unicode.characterOf(arena, name) orelse
+                break :named try names.find(arena, name) orelse
                     return invalid(arena, text, start, at, "unknown Unicode character name", message);
             },
             else => simple(kind) orelse {
@@ -246,13 +247,14 @@ test "strings" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var message: []const u8 = "";
+    var names: unicode.Names = .{};
     for ([_][2][]const u8{
         .{ "é", "é" },
         .{ "\\\\\\'\\n\\\nb\\d\\", "\\'\nb\\d\\" },
         .{ "\\0\\101\\777\\18", "\x00A\u{1ff}\x018" },
         .{ "\\xe9\\u65e5\\U0001f600\\ud800", "é日😀\xed\xa0\x80" },
         .{ "\\N{BULLET}.", "•." },
-    }) |row| try testing.expectEqualStrings(row[1], try string(arena.allocator(), row[0], &message));
+    }) |row| try testing.expectEqualStrings(row[1], try string(arena.allocator(), &names, row[0], &message));
     for ([_][2][]const u8{
         .{ "ab\\x1", "position 2-4: truncated \\xXX escape" },
         .{ "é\\u12", "position 10-13: truncated \\uXXXX escape" },
@@ -260,7 +262,7 @@ test "strings" {
         .{ "\\N", "position 0-1: malformed \\N character escape" },
         .{ "\\N{no such}", "position 0-10: unknown Unicode character name" },
     }) |row| {
-        try testing.expectError(error.Invalid, string(arena.allocator(), row[0], &message));
+        try testing.expectError(error.Invalid, string(arena.allocator(), &names, row[0], &message));
         try testing.expectStringEndsWith(message, row[1]);
     }
     try testing.expectEqualStrings("\xff\x00\\u1\\", try bytes(arena.allocator(), "\\xff\\400\\u1\\", &message));

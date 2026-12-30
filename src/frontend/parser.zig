@@ -20,9 +20,7 @@ const Pattern = ast.Pattern;
 const Kind = tokenizer.Kind;
 const Token = tokenizer.Token;
 
-/// How deep a tree may be, with the module as the first level. Every later
-/// pass can recurse over it.
-pub const max_depth = 1000;
+const max_depth = ast.max_depth;
 
 /// Parses the bytes of a file. The result refers to memory of `arena`.
 pub fn parse(arena: Allocator, file: []const u8) Allocator.Error!ast.Result {
@@ -55,10 +53,12 @@ const Parser = struct {
     /// at each level. As in CPython, a rule that did not match a token without
     /// a look for mistakes never looks for them there.
     memo: std.AutoHashMapUnmanaged(Memo, struct { result: ?*const Expr, end: u32 }) = .empty,
+    /// For `\N{...}`.
+    character_names: unicode.Names = .{},
     /// Nested constructs around the current place that the tokenizer does not limit.
     depth: u32 = 0,
 
-    const Memo = struct { rule: enum { strings, primary, factor, inversion, conjunction, disjunction, expression, star_expression, named_mistake }, at: u32 };
+    const Memo = struct { rule: enum { strings, primary, factor, inversion, conjunction, disjunction, expression, plain, star_expression, named_mistake }, at: u32 };
 
     /// `rule`, unless it already ran at this token.
     fn remember(self: *Parser, comptime rule: fn (*Parser) Error!*const Expr, name_: @FieldType(Memo, "rule")) Error!*const Expr {
@@ -400,6 +400,10 @@ const Parser = struct {
 
     fn simpleStatement(self: *Parser) Error!Stmt.Kind {
         switch (self.peek(0)) {
+            .pass, .@"break", .@"continue" => if (self.startsExpression()) try self.checkExpression(),
+            else => {},
+        }
+        switch (self.peek(0)) {
             .@"return" => {
                 self.at += 1;
                 return .{ .Return = .{ .value = if (self.startsExpression()) try self.starExpressions() else null } };
@@ -499,7 +503,6 @@ const Parser = struct {
         }
     }
 
-
     fn samePlace(a: ast.Position, b: ast.Position) bool {
         return a.lineno == b.lineno and a.col_offset == b.col_offset and a.end_lineno == b.end_lineno and a.end_col_offset == b.end_col_offset;
     }
@@ -507,7 +510,7 @@ const Parser = struct {
     fn importStatement(self: *Parser, lazy: bool) Error!Stmt.Kind {
         const first_token = if (lazy) self.previous() else self.token();
         if (self.accept(.import)) {
-            if (self.diagnose and self.is(.newline)) {
+            if (self.diagnose and !lazy and self.is(.newline)) {
                 return self.failAt(self.token(), "Expected one or more names after 'import'", .{});
             }
             var list: std.ArrayList(ast.Alias) = .empty;
@@ -613,9 +616,25 @@ const Parser = struct {
         return item.kind == .Name or item.kind == .Attribute or item.kind == .Subscript;
     }
 
+    /// `(a).b` and `(a)[b]`: CPython takes `(a)` for the whole target of an
+    /// annotation and refuses the rest, but not in `(a + b).c`.
+    fn isBehindTarget(start: Token, target: Expr) bool {
+        var item = target;
+        while (item.position.lineno == start.line and item.position.col_offset == start.column) {
+            item = switch (item.kind) {
+                .Attribute => |value| value.value.*,
+                .Subscript => |value| value.value.*,
+                .Call => |value| value.func.*,
+                else => return false,
+            };
+            if (item.position.lineno != start.line or item.position.col_offset != start.column) return isSingle(item);
+        }
+        return false;
+    }
+
     /// `target: annotation`, from behind the colon.
     fn annotatedAssignment(self: *Parser, start: Token, target: Expr) Error!Stmt.Kind {
-        if (!isSingle(target)) return error.Syntax;
+        if (!isSingle(target) or start.kind == .@"(" and isBehindTarget(start, target)) return error.Syntax;
         const annotation = try self.expression();
         return .{ .AnnAssign = .{
             .target = try self.create(try self.asTarget(target, .Store)),
@@ -928,7 +947,7 @@ const Parser = struct {
             if (self.accept(.as)) {
                 const start = self.at;
                 const target = if (self.second) try self.matches(starTarget) else try self.starTarget();
-                if (target != null and (self.is(.@",") or self.is(.@")") or self.is(.@":"))) {
+                if (target != null and (self.is(.@",") or self.is(.@")") or self.is(.@":") or self.diagnose and self.is(.newline))) {
                     variables = target;
                 } else {
                     self.at = start;
@@ -1530,6 +1549,8 @@ const Parser = struct {
         return switch (self.peek(0)) {
             .name, .number, .string, .fstring_start, .tstring_start, .False, .None, .True, .await, .lambda, .not, .yield => true,
             .@"(", .@"[", .@"{", .@"...", .@"+", .@"-", .@"~", .@"*" => true,
+            // For `checkExpression`, which knows this mistake.
+            .pass, .@"break", .@"continue" => self.diagnose and self.peek(1) == .@"if",
             else => false,
         };
     }
@@ -1648,7 +1669,31 @@ const Parser = struct {
     fn plainExpression(self: *Parser) Error!*const Expr {
         try self.enter();
         defer self.leave();
-        return if (self.is(.lambda)) self.lambda_() else self.conditional(self.token());
+        const start = self.at;
+        const found = if (self.is(.lambda)) try self.lambda_() else try self.conditional(self.token());
+        try self.memo.put(self.arena, .{ .rule = .plain, .at = start }, .{ .result = found, .end = self.at });
+        return found;
+    }
+
+    /// CPython looks for mistakes in braces behind an expression, but not in
+    /// the values of a dictionary, and not if it looked ahead at the expression.
+    fn checkBracesBehind(self: *Parser, start: u32) Error!void {
+        // It remembers elements in which nothing looked for mistakes.
+        const known = self.memo;
+        self.memo = .empty;
+        self.diagnose = true;
+        defer {
+            self.memo = known;
+            self.diagnose = false;
+            self.at = start;
+        }
+        try self.checkComprehension();
+        self.at = start + 1;
+        _ = try self.gather(Expr, starNamedExpression);
+        self.at = start + 1;
+        self.diagnose = false;
+        try self.checkItem(false);
+        try self.checkMissingValue();
     }
 
     fn conditional(self: *Parser, start: Token) Error!*const Expr {
@@ -1691,7 +1736,9 @@ const Parser = struct {
         }
         if (body) |value| {
             self.at = after_body;
-            if (!soft and try self.matchesPlain(plainExpression) != null and !isLegacy(value.*) and self.previous().level != 0) {
+            const next = if (soft) null else try self.matchesPlain(plainExpression);
+            if (next == null and !soft and self.is(.@"{") and !self.memo.contains(.{ .rule = .plain, .at = start })) try self.checkBracesBehind(after_body);
+            if (next != null and !isLegacy(value.*) and self.previous().level != 0) {
                 return self.raise("SyntaxError", value.position.end_lineno, self.characters(value.position), "invalid syntax. Perhaps you forgot a comma?", .{});
             }
             self.at = after_body;
@@ -2290,7 +2337,7 @@ const Parser = struct {
                     error.Invalid => return self.raise("SyntaxError", start.line, 0, "{s}", .{message}),
                 };
             },
-            .string, .fstring_start, .tstring_start  => return if (self.second) self.remember(strings, .strings) else self.strings(),
+            .string, .fstring_start, .tstring_start => return if (self.second) self.remember(strings, .strings) else self.strings(),
             .@"(" => return self.parentheses(),
             .@"[" => return self.listDisplay(),
             .@"{" => return self.braces(),
@@ -2568,9 +2615,7 @@ const Parser = struct {
             self.at = end;
             if (items.len != 0 and self.accept(.@",")) try self.checkItem(true);
             self.at = first + 1;
-            if (try self.matches(expression) != null and self.is(.@":") and (self.peek(1) == .@"}" or self.peek(1) == .@",")) {
-                return self.failAt(self.token(), "expression expected after dictionary key and ':'", .{});
-            }
+            try self.checkMissingValue();
         }
         self.at = first + 1;
         const list = try self.gather(Expr, listElement);
@@ -2615,6 +2660,13 @@ const Parser = struct {
             return;
         }
         if (try self.matches(expression) != null and self.is(.@":")) try self.checkValue();
+    }
+
+    /// The first key of a dictionary with no value.
+    fn checkMissingValue(self: *Parser) Error!void {
+        if (try self.matches(expression) != null and self.is(.@":") and (self.peek(1) == .@"}" or self.peek(1) == .@",")) {
+            return self.failAt(self.token(), "expression expected after dictionary key and ':'", .{});
+        }
     }
 
     /// `:` and a value with stars.
@@ -2706,7 +2758,7 @@ const Parser = struct {
         };
         if (raw) return inner;
         var message: []const u8 = undefined;
-        return (if (is_bytes) literals.bytes(self.arena, inner, &message) else literals.string(self.arena, inner, &message)) catch |failure| switch (failure) {
+        return (if (is_bytes) literals.bytes(self.arena, inner, &message) else literals.string(self.arena, &self.character_names, inner, &message)) catch |failure| switch (failure) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => return self.failAt(token_, "{s}", .{message}),
         };
@@ -2735,7 +2787,7 @@ const Parser = struct {
         if (token_.start == token_.end) return;
         const content = self.textOf(token_);
         var message: []const u8 = undefined;
-        const value = if (raw) content else literals.string(self.arena, content, &message) catch |failure| switch (failure) {
+        const value = if (raw) content else literals.string(self.arena, &self.character_names, content, &message) catch |failure| switch (failure) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => return self.failAt(token_, "{s}", .{message}),
         };

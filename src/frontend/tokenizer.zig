@@ -252,6 +252,8 @@ const Tokenizer = struct {
     at: u32 = 0,
     line: u32 = 1,
     line_start: u32 = 0,
+    /// The same without a backslash or a string that goes on from the line before.
+    first_line_start: u32 = 0,
     at_line_start: bool = true,
     tokens: std.ArrayList(Token) = .empty,
     comments: std.ArrayList(Range) = .empty,
@@ -381,6 +383,7 @@ const Tokenizer = struct {
                     const last = if (self.tokens.items.len == 0) .newline else self.tokens.items[self.tokens.items.len - 1].kind;
                     if (self.level > 0) {
                         _ = self.take();
+                        self.first_line_start = self.at;
                         continue;
                     }
                     self.at += 1;
@@ -388,6 +391,7 @@ const Tokenizer = struct {
                     if (last != .newline and last != .indent and last != .dedent) try self.add(.newline);
                     self.line += 1;
                     self.line_start = self.at;
+                    self.first_line_start = self.at;
                     self.at_line_start = true;
                     return true;
                 },
@@ -411,9 +415,14 @@ const Tokenizer = struct {
     /// After a backslash.
     fn continuation(self: *Tokenizer) Error!void {
         if (self.peek(0) != '\n') {
-            _ = self.take();
+            self.at += 1;
             self.yields = true;
-            return self.fail("unexpected character after line continuation character", .{});
+            // CPython counts from the first of the lines that belong together,
+            // and not further than the end of this one.
+            const line = self.source[self.line_start..std.mem.findScalarPos(u8, self.source, self.line_start, '\n').?];
+            const count = self.at - self.first_line_start - 1;
+            const column = countCharacters(line[0..@min(count, line.len)]) + @intFromBool(count > line.len) + 1;
+            return self.failAt("SyntaxError", self.line, column, "unexpected character after line continuation character", .{});
         }
         _ = self.take();
         if (self.peek(0) == null) {
@@ -582,7 +591,7 @@ const Tokenizer = struct {
         if (is_whole and whole[0] == '0') {
             const zeros = std.mem.findNone(u8, whole, "0_") orelse whole.len;
             if (zeros != whole.len) {
-                return self.failAt("SyntaxError", self.line, self.start_column + 1, "leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers", .{});
+                return self.failAt("SyntaxError", self.line, countCharacters(self.source[self.line_start..self.start]) + 1, "leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers", .{});
             }
         }
         return self.endOfNumber("decimal");
@@ -710,7 +719,6 @@ const Tokenizer = struct {
 
     fn openExpression(self: *Tokenizer, mode: *Mode) Error!void {
         if (mode.expressions >= max_specs) {
-            self.at += 1;
             return self.fail("{c}-string: expressions nested too deeply", .{prefix(mode.*)});
         }
         mode.expressions += 1;
