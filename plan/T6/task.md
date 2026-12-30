@@ -2,8 +2,8 @@
 status: in progress
 priority: P0
 complexity: 3
-readiness: 10%
-agent: Claude
+readiness: 100%
+agent: anthropic / claude-opus-5-6
 ---
 
 # T6. Spike: value representation and the cost of counting

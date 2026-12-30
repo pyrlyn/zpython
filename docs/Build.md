@@ -53,6 +53,7 @@ the same.
 | – | `zig build test-llvm` | runs the tests of the [[LLVM]] binding alone |
 | – | `zig build test-zjit` | runs the tests of what zpython needs from [[zjit]] |
 | – | `zig build bench-zjit` | measures 10,000 small functions in [[zjit]] |
+| – | `zig build bench-values` | compares ways to represent a value, and the cost of counts ([[values]]); takes about a minute |
 | – | `zig build test-gc` | tests the object contract with [[zgc]] in both memory modes; `-Dmemory=gc` or `-Dmemory=arc` in one |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |

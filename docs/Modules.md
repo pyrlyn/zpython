@@ -50,7 +50,7 @@ Depends on: Zig's standard library, libc for `dlopen`, and the generated `llvm_o
 ## Build: `build.zig`, `build.zig.zon`, `mise.toml`
 
 - [build.zig](../build.zig) defines the executable and the steps `test`, `test-llvm`, `test-zjit`,
-  `test-gc`, `fmt`, `fmt-check` and `ci`. It also holds `python_version`, the version of the Python
+  `test-gc`, `bench-values`, `fmt`, `fmt-check` and `ci`. It also holds `python_version`, the version of the Python
   language that zpython compiles.
 - [build.zig.zon](../build.zig.zon) holds the package version (`0.1.0-dev`), the pinned Zig
   version and the pinned dependencies.
