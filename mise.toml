@@ -18,6 +18,10 @@ run = "zig build test --"
 description = "Compare zpython's syntax trees with CPython's over its library"
 run = "zig build test-parser"
 
+[tasks.test-scopes]
+description = "Compare zpython's scopes with CPython's over its library"
+run = "zig build test-scopes"
+
 [tasks.fuzz-parser]
 description = "Read damaged syntax trees for ten minutes"
 run = "zig build fuzz-parser"

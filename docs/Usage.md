@@ -28,6 +28,7 @@ Usage: zpython <command> [file]
 Commands:
   ast      print the syntax tree of a Python file, for work on zpython
   help     print this help
+  scopes   print what each name of a Python file means, for work on zpython
   version  print the versions of zpython, of the toolchain that built it
            and of the Python language it compiles
 ```
@@ -43,6 +44,11 @@ CPython's warnings about the file go to stderr.
 ### `zpython help`
 
 Prints the usage text to stdout and exits with code 0.
+
+### `zpython scopes <file>`
+
+Prints each scope of a Python file and what its names mean, and exits with code 0. It is a tool for
+work on zpython itself; [[scopes|Scopes]] explains the output. It parses the file as `zpython ast` does.
 
 ### `zpython version`
 
@@ -70,7 +76,8 @@ code 2.
 | no command | the usage text |
 | an unknown command, such as `zpython frob` | `zpython: unknown command "frob"; run "zpython help" for the list` |
 | an extra argument, such as `zpython version -x` | `zpython version: unexpected argument "-x"` |
-| `zpython ast` without a file | `zpython ast: expected a Python file` |
+| `zpython ast` or `zpython scopes` without a file | `zpython ast: expected a Python file` |
+| `zpython scopes` on a file that misuses a name | CPython's error, `a.py:2:3: SyntaxError: no binding for nonlocal 'x' found` |
 | a file that CPython rejects | its error with line and column, `a.py:2:5: SyntaxError: '(' was never closed`; without a line or a column where CPython names none |
 | code that nests more than 1000 levels deep | `a.py:2:1002: zpython: the code nests more than 1000 levels deep` |
 | a file that cannot be read | `zpython: cannot read a.py: No such file or directory` |

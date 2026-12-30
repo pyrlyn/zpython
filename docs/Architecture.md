@@ -13,8 +13,8 @@ summary of it and does not add to it.
 
 ## What is built today
 
-One executable, `zpython`: a command line and the first part of the frontend, which gets syntax trees
-from CPython ([[ast-format]]). The build passes three version strings into it
+One executable, `zpython`: a command line and the first parts of the frontend, which get syntax trees
+from CPython ([[ast-format]]) and decide what their names mean ([[scopes]]). The build passes three version strings into it
 through a generated module named `versions`.
 
 ```mermaid
@@ -24,7 +24,7 @@ flowchart LR
     py["python_version constant<br/>in build.zig"] --> build
     build --> versions["versions module<br/>zpython, llvm, python"]
     versions --> main["src/main.zig"]
-    frontend["src/frontend/<br/>syntax trees"] --> main
+    frontend["src/frontend/<br/>syntax trees, scopes"] --> main
     main --> exe["zig-out/bin/zpython"]
 ```
 
@@ -45,7 +45,7 @@ nothing links libLLVM. zjit and zgc are not dependencies of the build. See [[Mod
 
 > [!note] Planned, not implemented
 > Everything in this section comes from PLAN.md §3 to §8. Of it, only the syntax tree from CPython's
-> `ast` exists in code.
+> `ast` and the scopes exist in code.
 
 ```mermaid
 flowchart TD
