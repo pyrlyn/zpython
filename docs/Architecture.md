@@ -13,7 +13,8 @@ summary of it and does not add to it.
 
 ## What is built today
 
-One executable, `zpython`, from one source file. The build passes three version strings into it
+One executable, `zpython`: a command line and the first part of the frontend, which gets syntax trees
+from CPython ([[ast-format]]). The build passes three version strings into it
 through a generated module named `versions`.
 
 ```mermaid
@@ -23,6 +24,7 @@ flowchart LR
     py["python_version constant<br/>in build.zig"] --> build
     build --> versions["versions module<br/>zpython, llvm, python"]
     versions --> main["src/main.zig"]
+    frontend["src/frontend/<br/>syntax trees"] --> main
     main --> exe["zig-out/bin/zpython"]
 ```
 
@@ -42,7 +44,8 @@ dependencies of the build. See [[Modules]] for every directory and [[Build]] for
 ## Planned pipeline
 
 > [!note] Planned, not implemented
-> Everything in this section comes from PLAN.md §3 to §8. None of it exists in code yet.
+> Everything in this section comes from PLAN.md §3 to §8. Of it, only the syntax tree from CPython's
+> `ast` exists in code.
 
 ```mermaid
 flowchart TD

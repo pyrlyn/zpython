@@ -14,6 +14,14 @@ description = "Run all tests; `mise run test -- <filter>` selects programs of te
 # mise appends the arguments to this line, and `--` hands them to the harness.
 run = "zig build test --"
 
+[tasks.test-parser]
+description = "Compare zpython's syntax trees with CPython's over its library"
+run = "zig build test-parser"
+
+[tasks.fuzz-parser]
+description = "Read damaged syntax trees for ten minutes"
+run = "zig build fuzz-parser"
+
 [tasks.fmt]
 description = "Format Zig sources in place"
 run = "zig build fmt"

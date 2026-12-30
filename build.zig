@@ -94,6 +94,53 @@ pub fn build(b: *std.Build) void {
     differential.step.dependOn(&reference_test.step);
     test_step.dependOn(&differential.step);
 
+    const parser_test_step = b.step("test-parser", "Compare syntax trees with CPython's over its library");
+    const parser_test = b.addSystemCommand(&.{"python3"});
+    parser_test.setName("syntax trees against CPython");
+    parser_test.addFileArg(b.path("test/parser.py"));
+    parser_test.addArg("--zpython");
+    parser_test.addArtifactArg(exe);
+    // The library belongs to the CPython on PATH.
+    parser_test.has_side_effects = true;
+    parser_test.step.dependOn(&reference_test.step);
+    parser_test_step.dependOn(&parser_test.step);
+    test_step.dependOn(parser_test_step);
+
+    // Damaged trees: a fixed number of them in every test run, and for as
+    // long as it takes with `fuzz-parser`.
+    const fuzz_exe = b.addExecutable(.{
+        .name = "ast_fuzz",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/frontend/ast_fuzz.zig"),
+            .target = target,
+            .optimize = .safe,
+        }),
+    });
+    const fuzz_seconds = b.option(u32, "fuzz-seconds", "How long fuzz-parser runs (default: 600)") orelse 600;
+    const fuzz_test = b.addRunArtifact(fuzz_exe);
+    fuzz_test.addArgs(&.{ "iterations", "200000" });
+    const fuzz = b.addRunArtifact(fuzz_exe);
+    fuzz.addArgs(&.{ "seconds", b.fmt("{d}", .{fuzz_seconds}) });
+    fuzz.has_side_effects = true;
+    for ([_][]const u8{
+        "test/parser/grammar.py",
+        "test/parser/invalid/never_closed.py",
+        "test/run/hello.py",
+        "test/run/uncaught_exception.py",
+    }) |path| {
+        const tree = b.addSystemCommand(&.{ "python3", "-I", "-S" });
+        tree.addFileArg(b.path("src/frontend/ast_export.py"));
+        tree.addArg(python_version);
+        tree.addFileArg(b.path(path));
+        tree.step.dependOn(&reference_test.step);
+        const file = tree.captureStdOut(.{});
+        fuzz_test.addFileArg(file);
+        fuzz.addFileArg(file);
+    }
+    fuzz_test.expectExitCode(0);
+    parser_test_step.dependOn(&fuzz_test.step);
+    b.step("fuzz-parser", "Read damaged syntax trees for ten minutes").dependOn(&fuzz.step);
+
     const fmt_step = b.step("fmt", "Format Zig sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
 

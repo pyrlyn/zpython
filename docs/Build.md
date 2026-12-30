@@ -35,6 +35,8 @@ the owner's decision.
 mise install     # the pinned tools
 mise run build   # zig-out/bin/zpython
 mise run test    # all tests
+mise run test-parser   # syntax trees against CPython, part of `test`
+mise run fuzz-parser   # damaged syntax trees for ten minutes
 mise run fmt     # format Zig sources in place
 mise run ci      # what CI runs: formatting check, build, tests
 ```
@@ -46,6 +48,8 @@ the same.
 |---|---|---|
 | `build` | `zig build` | builds and installs `zig-out/bin/zpython` |
 | `test` | `zig build test` | runs all tests |
+| `test-parser` | `zig build test-parser` | compares syntax trees with CPython's, part of `test` |
+| `fuzz-parser` | `zig build fuzz-parser` | reads damaged syntax trees for ten minutes; `-Dfuzz-seconds=30` for less |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
 | `ci` | `zig build ci` | `fmt-check`, then the build, then `test` |
@@ -57,10 +61,15 @@ described in [[Usage]].
 
 ## Test
 
-`zig build test` runs four things:
+`zig build test` runs these, among others:
 
-- the unit tests in [src/main.zig](../src/main.zig): help, a missing command, the version output,
-  an unknown command and an extra argument;
+- the unit tests of `zpython`: the command line, the reader of syntax trees and their dump;
+- [test/parser.py](../test/parser.py), which compares `zpython ast` with CPython's `ast.dump` over
+  CPython's library, over a file with every node class, and over generated files with every
+  character and 40,000 numbers, and its errors with CPython's over the files of
+  `test/parser/invalid`. It fails if a node class is in none of the files;
+- 200,000 damaged syntax trees ([src/frontend/ast_fuzz.zig](../src/frontend/ast_fuzz.zig)), the same
+  ones each time;
 - `zpython version`, run from the built executable, with its output compared to the versions the
   build knows;
 - `zpython frob`, run from the built executable, which must print the unknown-command message to

@@ -14,13 +14,13 @@ Python 3.15. The design is in [PLAN.md](../PLAN.md); the reasons for it are in [
 ## Current state
 
 > [!warning] The compiler does not exist yet
-> Only the first task of the plan (T1, the scaffold) is closed. The executable has two commands,
-> `help` and `version`. It cannot compile or run Python.
+> The executable has three commands, `ast`, `help` and `version`. It cannot compile or run Python.
 
 What exists today:
 
 - a build with pinned tools ([[Build]]);
-- the `zpython` executable with `help` and `version` ([[Usage]]);
+- the `zpython` executable with `ast`, `help` and `version` ([[Usage]]);
+- exact syntax trees of any Python 3.15 file, from CPython's own parser ([[ast-format]]);
 - CI on macOS arm64 and Linux x86-64;
 - the directory layout of the plan, mostly as empty placeholders ([[Modules]]);
 - research documents and the experiments behind their numbers

@@ -22,6 +22,7 @@ vault. The repository root is the vault; notes live in `docs/`.
 ## Design
 
 - [[Architecture]]: what is built today and the planned pipeline.
+- [[ast-format|Syntax tree format]]: how CPython hands a syntax tree to zpython.
 - [[Modules]]: what each directory and file of the repository holds.
 - [PLAN.md](../PLAN.md): the design, the decisions, the open questions, the phases and the list
   of tasks. It is the source of truth for the design.

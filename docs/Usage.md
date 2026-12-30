@@ -7,8 +7,8 @@ tags:
 
 # Usage
 
-> [!warning] Two commands only
-> The executable cannot compile or run Python yet. It has `help` and `version`. The commands and
+> [!warning] Nothing runs yet
+> The executable cannot compile or run Python yet. It has `ast`, `help` and `version`. The commands and
 > flags of the plan are listed under [[#Planned commands and flags]].
 
 ## Install
@@ -23,13 +23,22 @@ mise run build            # zig-out/bin/zpython
 ## Commands
 
 ```
-Usage: zpython <command>
+Usage: zpython <command> [file]
 
 Commands:
+  ast      print the syntax tree of a Python file, for work on zpython
   help     print this help
   version  print the versions of zpython, of the toolchain that built it
            and of the Python language it compiles
 ```
+
+### `zpython ast <file>`
+
+Prints the syntax tree of a Python file as `ast.dump(tree, include_attributes=True)` does, on one
+line, and exits with code 0. It is a tool for work on zpython itself.
+
+CPython 3.15 parses the file ([[ast-format|Syntax tree format]]), so `python3.15` must be on `PATH`.
+CPython's warnings about the file go to stderr.
 
 ### `zpython help`
 
@@ -53,15 +62,21 @@ The last line is the language version, not the patch release of the reference CP
 
 ### Errors
 
-Every error goes to stderr and exits with code 2.
+Every error goes to stderr. A file that is not valid Python exits with code 1, everything else with
+code 2.
 
 | Input | Message |
 |---|---|
 | no command | the usage text |
 | an unknown command, such as `zpython frob` | `zpython: unknown command "frob"; run "zpython help" for the list` |
 | an extra argument, such as `zpython version -x` | `zpython version: unexpected argument "-x"` |
+| `zpython ast` without a file | `zpython ast: expected a Python file` |
+| a file that CPython rejects | its error with line and column, `a.py:2:5: SyntaxError: '(' was never closed`; without a line or a column where CPython names none |
+| code that nests more than 1000 levels deep | `a.py:2:1002: zpython: the code nests more than 1000 levels deep` |
+| a file that cannot be read | `zpython: cannot read a.py: No such file or directory` |
+| no `python3.15` on `PATH` | `zpython: needs CPython 3.15 to parse Python, and there is no "python3.15" on PATH; install it, for example with ...` |
 
-Neither command takes arguments or flags, and there is no configuration file or environment
+No command takes flags, and there is no configuration file or environment
 variable.
 
 ## Planned commands and flags
