@@ -22,6 +22,7 @@ vault. The repository root is the vault; notes live in `docs/`.
 ## Design
 
 - [[Architecture]]: what is built today and the planned pipeline.
+- [[LLVM]]: the binding to LLVM, and whether to share it with zgo and zrust.
 - [[zjit]]: what the first JIT tier needs from zjit, its gaps, and the changes to propose there.
 - [[Modules]]: what each directory and file of the repository holds.
 - [PLAN.md](../PLAN.md): the design, the decisions, the open questions, the phases and the list

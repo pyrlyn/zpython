@@ -126,6 +126,26 @@ pub fn build(b: *std.Build) void {
     zjit_bench.has_side_effects = true;
     zjit_bench_step.dependOn(&zjit_bench.step);
 
+    // Nothing here links libLLVM: the binding loads the file named below when
+    // something needs it.
+    const llvm_options = b.addOptions();
+    llvm_options.addOption([]const u8, "library", llvmLibrary(b));
+    llvm_options.addOption([]const u8, "version", llvm_version);
+    llvm_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+
+    const llvm_test_step = b.step("test-llvm", "Run the tests of the LLVM binding");
+    const llvm_tests = b.addTest(.{ .root_module = llvmModule(b, "src/codegen/llvm/binding.zig", optimize, llvm_options) });
+    llvm_test_step.dependOn(&b.addRunArtifact(llvm_tests).step);
+
+    const on_demand = b.addRunArtifact(b.addExecutable(.{
+        .name = "llvm-on-demand",
+        .root_module = llvmModule(b, "src/codegen/llvm/on_demand.zig", optimize, llvm_options),
+    }));
+    on_demand.setName("libLLVM is loaded on demand");
+    on_demand.expectStdOutEqual("before: false\nafter: true\n");
+    llvm_test_step.dependOn(&on_demand.step);
+    test_step.dependOn(llvm_test_step);
+
     const fmt_step = b.step("fmt", "Format Zig sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
 
@@ -140,4 +160,24 @@ pub fn build(b: *std.Build) void {
 
 fn zjitModule(b: *std.Build, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.dependency("zjit", .{ .target = b.graph.host, .optimize = optimize, .bc2jit = false }).module("pyrlyn_jit");
+}
+
+fn llvmModule(b: *std.Build, root: []const u8, optimize: std.builtin.OptimizeMode, options: *std.Build.Step.Options) *std.Build.Module {
+    const module = b.createModule(.{
+        .root_source_file = b.path(root),
+        .target = b.graph.host,
+        .optimize = optimize,
+        // dlopen, which also loads the libraries that libLLVM needs.
+        .link_libc = true,
+    });
+    module.addOptions("llvm_options", options);
+    return module;
+}
+
+/// The path of the shared libLLVM that `llvm-config` describes.
+fn llvmLibrary(b: *std.Build) []const u8 {
+    const files = std.mem.trim(u8, b.run(&.{ "llvm-config", "--link-shared", "--libfiles" }), " \r\n");
+    if (files.len == 0 or std.mem.findScalar(u8, files, ' ') != null)
+        std.process.fatal("zpython needs LLVM as one shared library, but llvm-config names \"{s}\"", .{files});
+    return files;
 }

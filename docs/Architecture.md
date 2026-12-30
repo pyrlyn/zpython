@@ -36,8 +36,9 @@ flowchart LR
   two writers and returns the exit code. `main` only sets up stdout and stderr and flushes them.
   This is what lets the unit tests call `run` directly with in-memory writers.
 
-LLVM is installed and its version is recorded, but nothing links against it. zjit is a
-dependency of the tests only ([[zjit]]), and zgc is not one yet. See [[Modules]] for every directory and [[Build]] for the steps.
+The binding to LLVM ([[LLVM]]) exists with its tests, but the compiler does not use it yet, and
+nothing links libLLVM. zjit is a dependency of the tests only ([[zjit]]), and zgc is not one yet.
+See [[Modules]] for every directory and [[Build]] for the steps.
 
 ## Planned pipeline
 
