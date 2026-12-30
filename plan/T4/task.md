@@ -1,9 +1,9 @@
 ---
-status: todo
+status: in progress
 priority: P0
 complexity: 3
 readiness: 0%
-agent:
+agent: anthropic / claude-opus-5-6
 ---
 
 # T4. Bring up zjit and list its gaps
@@ -26,3 +26,13 @@ Phase: 0, Foundations. Depends on: [T1](../T1/task.md).
 - The document recommends which changes to make upstream, in order. Each one becomes a separate pull request in pyrlyn/zjit only after the owner says yes to it.
 
 Check: `zig build test-zjit`, and the gap list covers every refused construct.
+
+## Execution plan
+
+1. `build.zig.zon`: pin zjit by commit, as zrust does. A new step `test-zjit`, which `test` includes.
+2. `src/codegen/zjit/constructs.zig`: one test for each construct of the list, written with zjit's IR builder, compiled for the host and called from Zig. Constructs that zjit refuses get a test that expects the exact error, so the gap list fails when zjit changes.
+3. In the same file, the three starting points of the gap list: overflow detection without an overflow result, freeing code, and adding code while another thread runs code from the same pool.
+4. `src/codegen/zjit/measure.zig` and a step `bench-zjit`: 10,000 small functions with `JitRuntime` and with `JitPool`; compile time, install time, mapped memory, resident memory, and what a release gives back.
+5. `docs/zjit.md`: how the API is used, the gaps with their workarounds, the measurements with the commands and the hardware, and the changes to propose upstream, in order.
+
+Check on macOS arm64 locally, on Linux x86-64 in CI.
