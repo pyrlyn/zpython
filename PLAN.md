@@ -167,7 +167,7 @@ Baseline code keeps Python locals and temporaries in a canonical frame in memory
 2. stores each live value into its place in the frame, boxing it where needed;
 3. jumps to the baseline code's entry for that point.
 
-Every step is ordinary IR, so it does not depend on LLVM's stack maps or statepoints, which LLVM documents as experimental. Entering an optimised loop is the same process in reverse. T7 measures the cost before anything relies on it.
+Every step is ordinary IR, so it does not depend on LLVM's stack maps or statepoints, which LLVM documents as experimental. Entering an optimised loop is the same process in reverse. T7 measured it: go ([exits.md](docs/spikes/exits.md)). There, step 3 returns the number of the place to its caller, which goes on in the baseline code, so that no stack grows.
 
 ### 6.3 Caches and stale code
 

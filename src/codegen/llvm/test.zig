@@ -207,6 +207,27 @@ test "invalid IR is an error with LLVM's message" {
     try expectContains(text, "ret i64 42");
 }
 
+test "a module from textual IR runs, and text that is no IR is an error" {
+    const library = try openLibrary();
+    const context: *llvm.Context = try .create(testing.allocator, &library);
+    defer context.destroy();
+    var machine: llvm.TargetMachine = try .init(context, .default);
+    defer machine.deinit();
+
+    try testing.expectError(error.Llvm, llvm.Module.parse(&machine, "define i32 @f("));
+    try expectContains(context.message.text, "expected type");
+
+    var module: llvm.Module = try .parse(&machine, "define i32 @f(i32 %x) { %y = mul i32 %x, 7 ret i32 %y }");
+    defer module.deinit();
+    var object = try module.emitObject();
+    defer object.deinit();
+    const jit = try createJit(&library);
+    defer jit.destroy();
+    var code = try jit.add(object.bytes());
+    code.keep();
+    try testing.expectEqual(42, (try jit.lookup(*const fn (i32) callconv(.c) i32, "f"))(6));
+}
+
 test "invalid assembly is an error, and the context still works" {
     const library = try openLibrary();
     var answer: Answer = try .init(&library, .{});
