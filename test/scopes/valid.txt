@@ -1,0 +1,184 @@
+def f(a, b=1, *c, d: int=g, **e) -> h:
+    x: int = 1
+    y: str
+    return lambda z: x + z
+---
+class C[T: int = str](B, m=k):
+    a: T
+    def m(self): return __class__, super
+    def n(self): super()
+    if a:
+        b: int
+---
+x: int
+if x:
+    y: str
+---
+def f():
+    r = [i + j for i in a for j in i if k]
+    return {p: (lambda: p) for p in q}
+---
+class C:
+    r = [__class__ for i in a]
+    s = [i for i in i]
+    t = (z for z in s)
+---
+type A[T: (int, str), *U = V, **P] = list[T]
+def f[T = int](x: T) -> T: pass
+---
+from __future__ import annotations
+def f(a: b) -> c:
+    d: e = 1
+class C:
+    d: e
+---
+class C:
+    __x = 1
+    def __y(self, __z, __w__): self.__q = __x; import __mod as __m, __a.b
+    type __T[__U] = __U
+---
+def f():
+    global g
+    g = 1
+    def h():
+        g
+        nonlocal_ = 1
+---
+def f():
+    def h():
+        return g
+    class g: 
+        x = g
+        def z(self): return g, x
+---
+def f():
+    return [x := y for y in z]
+---
+def f(p):
+    global q
+    [q := y for y in z]
+    [p := y for y in z]
+---
+match x:
+    case {'a': b, **c} | C(d, e=f) as g if h: pass
+    case [i, *j]: pass
+---
+import a.b.c, d as e
+from f import g as h
+from .q import *
+lazy import zz
+---
+try: pass
+except E as e: del e
+with a as (b, c): pass
+for i.j in k: l += 1
+del m.n
+---
+class A[__class__]: pass
+---
+class A[__conditional_annotations__]: pass
+---
+def f[__classcell__](): pass
+---
+def f[T]():
+ class C:
+  T=1
+  def g(self):
+   nonlocal T
+---
+class C:
+ def f(self):
+  nonlocal __class__
+---
+def f():
+ global a
+ (a):int=1
+---
+global a
+a:int
+---
+global a
+global a
+---
+[(lambda: (i := 1)) for i in x]
+---
+class C:
+ def f(self): [j := 1 for i in x]
+---
+def f[T](a = (yield)): pass
+---
+def f(): [i for i in (yield)]
+---
+def f(): [lambda: (yield) for i in x]
+---
+yield x
+---
+class C: yield x
+---
+yield from x
+---
+async def f(): (await x for y in z)
+---
+def f(): (await x for y in z)
+---
+(i async for i in x)
+---
+def f(): (i async for i in x)
+---
+import a.__debug__
+---
+from x import __debug__ as a
+---
+global __debug__
+---
+def f():
+ global __debug__
+---
+if x: lazy import y
+---
+with x: lazy import y
+---
+'doc'
+from __future__ import annotations
+---
+from .__future__ import zz
+---
+return 1
+---
+break
+---
+def f():
+ return 1
+ yield 2
+---
+def f():
+ (yield)
+ x: int = (yield)
+---
+def f():
+ def g():
+  nonlocal x
+ x = 1
+---
+def f(): x: int = [i := 1 for j in k]
+---
+f"{(x:=1)}"
+---
+def f():
+ x = 1
+ class C:
+  global x
+  type A = x
+---
+def f(a):
+ a and (x := 1)
+ x
+def g(a):
+ a < a < (x := 1)
+ x
+def h(a):
+ (x := 1) if a else a
+ x
+def i(a):
+ while a and (x := 1): x
+ x

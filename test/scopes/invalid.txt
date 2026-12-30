@@ -1,0 +1,335 @@
+def f(a, a): pass
+---
+def f(a, *, a=1): pass
+---
+lambda a, *a: 1
+---
+def f[T, T](): pass
+---
+class A[T, *T]: pass
+---
+type A[__classdict__] = 1
+---
+class A[__classdict__]: pass
+---
+def f(a):
+ global a
+---
+def f(a):
+ nonlocal a
+---
+def f():
+ a
+ global a, b
+---
+def f():
+ a=1
+ global b, a
+---
+def f():
+ a:int
+ global a
+---
+def f():
+ a=1
+ nonlocal a
+---
+def f():
+ global a
+ nonlocal a
+---
+def g():
+ a=1
+ def f():
+  nonlocal a
+  global a
+---
+def g():
+ a=1
+ def f():
+  global a
+  nonlocal a
+---
+nonlocal a
+---
+def f():
+ nonlocal zz
+---
+def f():
+ x=1
+ def g():
+  nonlocal x, zz
+---
+def f[T]():
+ nonlocal T
+---
+class C[T]:
+ nonlocal T
+---
+class C:
+ nonlocal __class__
+---
+class C:
+ nonlocal x
+---
+class C:
+ x=1
+ def f(self):
+  nonlocal x
+---
+def f():
+ global a
+ a:int
+---
+def g():
+ a=1
+ def f():
+  nonlocal a
+  a:int=1
+---
+a:int
+global a
+---
+a=1
+global a
+---
+class C:
+ global a
+ a:int
+---
+[i := 1 for i in x]
+---
+[[i := 1 for j in y] for i in x]
+---
+[i for i in (j := x)]
+---
+[i for i in [lambda: (j := x)]]
+---
+[i for i in x for j in (k := y)]
+---
+[i for i in x if (j := i) for j in y]
+---
+[j for i in x if (j := i) for k in y for j in z]
+---
+class C:
+ [j := 1 for i in x]
+---
+type A = [j := 1 for i in x]
+---
+type A = (j := 1)
+---
+type A[T: (j := 1)] = 1
+---
+type A[T: [j := 1 for i in x]] = 1
+---
+type A[T = (yield)] = 1
+---
+class A[T]((j := 1)): pass
+---
+class A[T]([j := 1 for i in x]): pass
+---
+def f[T](a: (yield)): pass
+---
+def f(a: (yield)): pass
+---
+def f() -> (await x): pass
+---
+def f():
+ x: (yield) = 1
+---
+def f():
+ x: (y := 1) = 1
+---
+x: (y := 1)
+---
+x: (yield)
+---
+x: (await y)
+---
+x: [y async for y in z]
+---
+from __future__ import annotations
+x: (y := 1)
+---
+from __future__ import annotations
+def f(a: (yield)): pass
+---
+type A = (yield from x)
+---
+class A[T]((await x)): pass
+---
+def f(): [(yield) for i in x]
+---
+def f(): {(yield) for i in x}
+---
+def f(): {(yield): 1 for i in x}
+---
+def f(): ((yield) for i in x)
+---
+def f(): [i for i in x for j in (yield)]
+---
+await x
+---
+class C: await x
+---
+def f(): await x
+---
+lambda: await x
+---
+def f(): [await x for y in z]
+---
+async def f():
+ def g(): [i async for i in x]
+---
+[i async for i in x]
+---
+async for i in x: pass
+---
+async with i: pass
+---
+def f():
+ async for i in x: pass
+---
+def f():
+ async with i: pass
+---
+def f(): from x import *
+---
+class C: from x import *
+---
+def f(): import x as __debug__
+---
+import __debug__
+---
+import __debug__.a
+---
+from x import __debug__
+---
+__debug__ = 1
+---
+(__debug__) = 1
+---
+[__debug__ for __debug__ in x]
+---
+x.__debug__ = 1
+---
+del x.__debug__
+---
+del __debug__
+---
+x.__debug__ += 1
+---
+f(__debug__=1)
+---
+class C(__debug__=1): pass
+---
+def __debug__(): pass
+---
+class __debug__: pass
+---
+def f(__debug__): pass
+---
+def f(*__debug__): pass
+---
+lambda __debug__: 1
+---
+def f[__debug__](): pass
+---
+type __debug__ = 1
+---
+try: pass
+except E as __debug__: pass
+---
+with a as __debug__: pass
+---
+(__debug__ := 1)
+---
+__debug__: int
+---
+x.__debug__: int
+---
+match x:
+ case __debug__: pass
+---
+match x:
+ case [*__debug__]: pass
+---
+match x:
+ case {1: a, **__debug__}: pass
+---
+match x:
+ case C(__debug__=1): pass
+---
+match x:
+ case C() as __debug__: pass
+---
+lazy from x import *
+---
+def f(): lazy import x
+---
+class C: lazy import x
+---
+try: lazy import x
+except: pass
+---
+try: pass
+except: lazy import x
+---
+try: pass
+finally: lazy from x import y
+---
+try:
+ if a: lazy import x
+finally: pass
+---
+lazy from __future__ import annotations
+---
+from __future__ import braces
+---
+from __future__ import zz
+---
+from __future__ import annotations, zz
+---
+x
+from __future__ import annotations
+---
+'doc'
+'doc'
+from __future__ import annotations
+---
+def f():
+ from __future__ import annotations
+---
+from __future__ import *
+---
+import a
+from __future__ import division
+---
+é = 1; [é := 1 for é in x]
+---
+[(a, a := 1) for a in x]
+---
+class C:
+ def f(self):
+  [__x := 1 for __x in y]
+---
+class C:
+ def f(self, __a, _C__a): pass
+---
+class A[T: (yield)]: pass
+---
+class A[T: int = (z := 1)]: pass
+---
+def f[T: (yield)](): pass
+---
+type A[*T = (yield)] = 1
+---
+type A[**T = (yield)] = 1
+---
+x = 1
+def f():
+ nonlocal x
+---
+[f"{(x:=1)}" for x in y]
+---
+def f[T: (int, (x := 1))](): pass

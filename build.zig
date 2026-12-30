@@ -15,7 +15,7 @@ comptime {
 /// The version of the Python language that zpython compiles (PLAN.md, D12).
 const python_version = "3.15";
 
-const zig_paths: []const []const u8 = &.{ "build.zig", "build.zig.zon", "src", "runtime", "test", "spikes/exits" };
+const zig_paths: []const []const u8 = &.{ "build.zig", "build.zig.zon", "src", "runtime", "test", "spikes/values", "spikes/exits" };
 
 pub fn build(b: *std.Build) void {
     // No -Dtarget: LLVM is found on the host.
@@ -92,6 +92,18 @@ pub fn build(b: *std.Build) void {
     parser_test.step.dependOn(&reference_test.step);
     parser_test_step.dependOn(&parser_test.step);
     test_step.dependOn(parser_test_step);
+
+    const scopes_test_step = b.step("test-scopes", "Compare scopes with CPython's over its library");
+    const scopes_test = b.addSystemCommand(&.{"python3"});
+    scopes_test.setName("scopes against CPython");
+    scopes_test.addFileArg(b.path("test/scopes.py"));
+    scopes_test.addArgs(&.{ "--random", "1000", "--zpython" });
+    scopes_test.addArtifactArg(exe);
+    // The library belongs to the CPython on PATH.
+    scopes_test.has_side_effects = true;
+    scopes_test.step.dependOn(&reference_test.step);
+    scopes_test_step.dependOn(&scopes_test.step);
+    test_step.dependOn(scopes_test_step);
 
     // Damaged trees: a fixed number of them in every test run, and for as
     // long as it takes with `fuzz-parser`.
@@ -230,6 +242,21 @@ pub fn build(b: *std.Build) void {
     });
     version_check.expect_errors = .{ .contains = "zpython needs ZGC_API_VERSION 1, but the pinned zgc has 2; review runtime/memory.zig and docs/zgc.md" };
     gc_test_step.dependOn(&version_check.step);
+
+    // The spike of T6 (docs/spikes/values.md). The tests build it too.
+    const values_bench_step = b.step("bench-values", "Compare ways to represent a value, and the cost of counts");
+    const values_bench = b.addSystemCommand(&.{ "python3", "spikes/values/compare.py" });
+    for ([_]struct { Memory, bool }{ .{ .gc, true }, .{ .arc, true }, .{ .gc, false } }) |case| {
+        const mode, const pool = case;
+        const zgc = b.dependency("zgc", .{ .target = target, .optimize = std.builtin.OptimizeMode.fast, .gc = mode.collector(), .pool = pool });
+        const module = memoryModule(b, "spikes/values/values.zig", zgc.module("zgc"), .fast);
+        module.addImport("memory", memoryModule(b, "runtime/memory.zig", zgc.module("zgc"), .fast));
+        module.linkLibrary(zgc.artifact(b.fmt("gc-{s}", .{mode.collector()})));
+        values_bench.addArtifactArg(b.addExecutable(.{ .name = b.fmt("values-{s}", .{@tagName(mode)}), .root_module = module }));
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
+    }
+    values_bench.has_side_effects = true;
+    values_bench_step.dependOn(&values_bench.step);
 
     const fmt_step = b.step("fmt", "Format Zig sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);

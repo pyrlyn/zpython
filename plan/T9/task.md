@@ -1,9 +1,9 @@
 ---
-status: todo
+status: in progress
 priority: P0
 complexity: 2
-readiness: 0%
-agent:
+readiness: 100%
+agent: anthropic / claude-opus-5-6
 ---
 
 # T9. Scopes and symbol tables
@@ -24,3 +24,10 @@ Phase: 1, Frontend and MIR. Depends on: [T8](../T8/task.md).
 - `nonlocal` without a binding, and similar errors, are reported on the right line.
 
 Check: `mise run test-scopes`, which compares with `symtable` over `Lib/`.
+
+## Execution plan
+
+- `src/frontend/scopes.zig`: two passes over the tree, as in CPython. The first collects per scope which names are bound, used or declared, the second decides from the outermost scope inwards what each name is.
+- The same scopes as CPython 3.15, the ones for annotations and type parameters included, and the same merging of comprehensions into their function.
+- `zpython scopes <file>` prints them, for work on zpython.
+- `test/scopes.py` compares that with `symtable` over `Lib/`, and the errors with CPython's for one file per error.
