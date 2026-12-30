@@ -37,6 +37,14 @@ Depends on: Zig's standard library, and the generated `versions` module that
 
 See [[Build]].
 
+## zjit: `src/codegen/zjit/`
+
+The tests of what the first tier of `zpython run` needs from zjit, and a measurement of its compile
+time and memory. The lowering from MIR comes with T19. See [[zjit]].
+
+Depends on: Zig's standard library and the `pyrlyn_jit` module of zjit, fetched at the commit in
+[build.zig.zon](../build.zig.zon).
+
 ## Placeholder directories
 
 Each of these holds only `.gitkeep`. The right column is what PLAN.md §10 plans for it.
@@ -47,7 +55,6 @@ Each of these holds only `.gitkeep`. The right column is what PLAN.md §10 plans
 | `src/mir/` | data structures, verifier, interpreter, passes |
 | `src/types/` | inference |
 | `src/codegen/llvm/` | LLVM bindings and lowering |
-| `src/codegen/zjit/` | lowering to zjit |
 | `src/jit/` | tiers, stubs, caches, code memory |
 | `src/link/` | AOT driver |
 | `runtime/` | objects, builtins, native modules, memory interface |
@@ -87,7 +94,7 @@ that claimed it. A task is closed when its folder has a `done.md` with the evide
 ## Documentation: `docs/`
 
 The notes of this vault, starting from [[Home]]. PLAN.md §10 also places future design documents
-here (`mir.md`, `abi.md`, `memory.md`, `zjit.md`, `zgc.md` and `spikes/`); they do not exist yet.
+here (`mir.md`, `abi.md`, `memory.md`, `zgc.md` and `spikes/`); they do not exist yet.
 
 ## CI: `.github/workflows/`
 

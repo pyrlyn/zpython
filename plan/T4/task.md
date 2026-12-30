@@ -2,7 +2,7 @@
 status: in progress
 priority: P0
 complexity: 3
-readiness: 0%
+readiness: 100%
 agent: anthropic / claude-opus-5-6
 ---
 

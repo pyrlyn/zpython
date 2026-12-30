@@ -46,6 +46,8 @@ the same.
 |---|---|---|
 | `build` | `zig build` | builds and installs `zig-out/bin/zpython` |
 | `test` | `zig build test` | runs all tests |
+| – | `zig build test-zjit` | runs the tests of what zpython needs from [[zjit]] |
+| – | `zig build bench-zjit` | measures 10,000 small functions in [[zjit]] |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
 | `ci` | `zig build ci` | `fmt-check`, then the build, then `test` |
@@ -57,7 +59,7 @@ described in [[Usage]].
 
 ## Test
 
-`zig build test` runs four things:
+`zig build test` runs these checks:
 
 - the unit tests in [src/main.zig](../src/main.zig): help, a missing command, the version output,
   an unknown command and an extra argument;
@@ -66,7 +68,8 @@ described in [[Usage]].
 - `zpython frob`, run from the built executable, which must print the unknown-command message to
   stderr and exit with code 2;
 - `python3` from `PATH`, which must report the language version `3.15`. CPython is the reference
-  for later tests, so the build fails when another version is first on `PATH`.
+  for later tests, so the build fails when another version is first on `PATH`;
+- `zig build test-zjit`, the tests of what zpython needs from [[zjit]].
 
 The differential tests against CPython that PLAN.md §9 describes do not exist yet; `test/run/` is
 an empty placeholder.

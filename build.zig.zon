@@ -3,7 +3,12 @@
     .version = "0.1.0-dev",
     .fingerprint = 0xc06249000844c1ab, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
-    .dependencies = .{},
+    .dependencies = .{
+        .zjit = .{
+            .url = "git+https://github.com/pyrlyn/zjit#989e7a0a3192cc2fd117334e571a04d96a42e46a",
+            .hash = "zjit-0.4.0-thJb0V6rRgFSE6KDKOIRrDbe0d9CdOeRGp3-JqKOYTLh",
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",
