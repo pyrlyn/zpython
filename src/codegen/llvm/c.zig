@@ -76,6 +76,10 @@ pub const Api = struct {
     LLVMGetErrorMessage: *const fn (err: *Error) callconv(.c) [*:0]u8,
     LLVMDisposeErrorMessage: *const fn (message: [*:0]u8) callconv(.c) void,
 
+    // IRReader.h
+    /// Consumes the buffer.
+    LLVMParseIRInContext2: *const fn (context: *Context, buffer: *MemoryBuffer, module: *?*Module, message: *?[*:0]u8) callconv(.c) Bool,
+
     // Analysis.h
     LLVMVerifyModule: *const fn (module: *Module, action: VerifierFailureAction, message: *?[*:0]u8) callconv(.c) Bool,
 

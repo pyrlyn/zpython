@@ -79,7 +79,7 @@ the main branches on 2026-12-30.
 | | zpython | zgo | zrust |
 |---|---|---|---|
 | Declarations | by hand, function pointers | by hand, `extern` functions | translated from the headers by Zig's build (`src/llvm/c.h`) |
-| Functions used | 55 | 52 | 217 |
+| Functions used | 56 | 52 | 217 |
 | libLLVM | loaded with `dlopen` on demand | linked, loaded at start | linked to a dynamic library of zrust's own, which is loaded on demand |
 | Wrapper | `Context`, `TargetMachine`, `Module`, `Builder`, `Jit` | the same without `Jit` | none, the code generator calls the C API |
 | ORC | LLJIT, objects only | no | no |

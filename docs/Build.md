@@ -56,6 +56,8 @@ the same.
 | – | `zig build test-zjit` | runs the tests of what zpython needs from [[zjit]] |
 | – | `zig build bench-zjit` | measures 10,000 small functions in [[zjit]] |
 | – | `zig build bench-values` | compares ways to represent a value, and the cost of counts ([[values]]); takes about a minute |
+| – | `zig build test-spike-exits` | tests exits from optimised code into baseline code ([[exits]]) |
+| – | `zig build bench-exits` | measures what guards and exits cost |
 | – | `zig build test-gc` | tests the object contract with [[zgc]] in both memory modes; `-Dmemory=gc` or `-Dmemory=arc` in one |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
@@ -91,7 +93,8 @@ described in [[Usage]].
   for later tests, so the build fails when another version is first on `PATH`;
 - `zig build test-llvm`, the tests of the [[LLVM]] binding;
 - `zig build test-zjit`, the tests of what zpython needs from [[zjit]];
-- `zig build test-gc`, the object contract in both memory modes ([[zgc]]).
+- `zig build test-gc`, the object contract in both memory modes ([[zgc]]);
+- `zig build test-spike-exits`, exits from optimised code ([[exits]]).
 
 The differential tests against CPython that PLAN.md §9 describes do not exist yet; `test/run/` is
 an empty placeholder.

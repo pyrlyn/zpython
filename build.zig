@@ -15,7 +15,7 @@ comptime {
 /// The version of the Python language that zpython compiles (PLAN.md, D12).
 const python_version = "3.15";
 
-const zig_paths: []const []const u8 = &.{ "build.zig", "build.zig.zon", "src", "runtime", "test", "spikes/values" };
+const zig_paths: []const []const u8 = &.{ "build.zig", "build.zig.zon", "src", "runtime", "test", "spikes/values", "spikes/exits" };
 
 pub fn build(b: *std.Build) void {
     // No -Dtarget: LLVM is found on the host.
@@ -211,6 +211,16 @@ pub fn build(b: *std.Build) void {
     llvm_test_step.dependOn(&on_demand.step);
     test_step.dependOn(llvm_test_step);
 
+    // The spike of T7 (docs/spikes/exits.md).
+    const exits_test_step = b.step("test-spike-exits", "Test exits from optimised code into baseline code");
+    const exits_tests = b.addTest(.{ .root_module = exitsModule(b, optimize, llvm_options) });
+    exits_test_step.dependOn(&b.addRunArtifact(exits_tests).step);
+    test_step.dependOn(exits_test_step);
+    const exits_bench_step = b.step("bench-exits", "Measure guards and exits");
+    const exits_bench = b.addRunArtifact(b.addExecutable(.{ .name = "exits", .root_module = exitsModule(b, .fast, llvm_options) }));
+    exits_bench.has_side_effects = true;
+    exits_bench_step.dependOn(&exits_bench.step);
+
     const gc_test_step = b.step("test-gc", "Test the object contract with zgc; -Dmemory selects one mode");
     test_step.dependOn(gc_test_step);
     const memory = b.option(Memory, "memory", "The memory mode that test-gc runs (default: both)");
@@ -279,6 +289,18 @@ fn llvmModule(b: *std.Build, root: []const u8, optimize: std.builtin.OptimizeMod
         .link_libc = true,
     });
     module.addOptions("llvm_options", options);
+    return module;
+}
+
+fn exitsModule(b: *std.Build, optimize: std.builtin.OptimizeMode, options: *std.Build.Step.Options) *std.Build.Module {
+    const module = b.createModule(.{
+        .root_source_file = b.path("spikes/exits/exits.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    module.addImport("pyrlyn_jit", zjitModule(b, optimize));
+    module.addImport("llvm", llvmModule(b, "src/codegen/llvm/binding.zig", optimize, options));
     return module;
 }
 

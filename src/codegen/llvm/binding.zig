@@ -224,8 +224,21 @@ pub const Module = struct {
 
     /// The target is fixed up front because alignments depend on its layout.
     pub fn init(machine: *const TargetMachine, name: [:0]const u8) Module {
+        return .forMachine(machine, machine.context.api.LLVMModuleCreateWithNameInContext(name, machine.context.handle));
+    }
+
+    /// A module from textual IR.
+    pub fn parse(machine: *const TargetMachine, text: []const u8) Error!Module {
+        const context = machine.context;
+        const buffer = context.api.LLVMCreateMemoryBufferWithMemoryRangeCopy(text.ptr, text.len, "ir");
+        var handle: ?*c.Module = null;
+        var message: ?[*:0]u8 = null;
+        if (context.api.LLVMParseIRInContext2(context.handle, buffer, &handle, &message) != 0) return context.fail(message);
+        return .forMachine(machine, handle.?);
+    }
+
+    fn forMachine(machine: *const TargetMachine, handle: *c.Module) Module {
         const api = machine.context.api;
-        const handle = api.LLVMModuleCreateWithNameInContext(name, machine.context.handle);
         api.LLVMSetTarget(handle, machine.triple);
         const layout = api.LLVMCreateTargetDataLayout(machine.handle);
         defer api.LLVMDisposeTargetData(layout);
