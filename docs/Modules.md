@@ -13,7 +13,7 @@ the first real file ([AGENTS.md](../AGENTS.md)). PLAN.md §10 says what belongs 
 
 ## Command line: `src/main.zig`
 
-The only product source file. [src/main.zig](../src/main.zig) builds into the `zpython`
+[src/main.zig](../src/main.zig) builds into the `zpython`
 executable.
 
 - `main` reads the arguments, sets up buffered writers for stdout and stderr, calls `run` and
@@ -26,9 +26,17 @@ executable.
 Depends on: Zig's standard library, and the generated `versions` module that
 [build.zig](../build.zig) provides (`zpython`, `llvm` and `python` strings).
 
+## LLVM: `src/codegen/llvm/`
+
+The binding to the LLVM 22 C API: objects for `zpython build` and LLJIT for the second tier of
+`zpython run`. Only its tests use it today. See [[LLVM]].
+
+Depends on: Zig's standard library, libc for `dlopen`, and the generated `llvm_options` module that
+[build.zig](../build.zig) provides (the path and version of libLLVM, and the path of Zig for a test).
+
 ## Build: `build.zig`, `build.zig.zon`, `mise.toml`
 
-- [build.zig](../build.zig) defines the executable and the steps `test`, `fmt`, `fmt-check` and
+- [build.zig](../build.zig) defines the executable and the steps `test`, `test-llvm`, `fmt`, `fmt-check` and
   `ci`. It also holds `python_version`, the version of the Python language that zpython compiles.
 - [build.zig.zon](../build.zig.zon) holds the package version (`0.1.0-dev`), the pinned Zig
   version and an empty dependency list.
@@ -46,7 +54,6 @@ Each of these holds only `.gitkeep`. The right column is what PLAN.md §10 plans
 | `src/frontend/` | reader of CPython's `ast`, tokenizer and parser (T49), scopes, lowering to MIR |
 | `src/mir/` | data structures, verifier, interpreter, passes |
 | `src/types/` | inference |
-| `src/codegen/llvm/` | LLVM bindings and lowering |
 | `src/codegen/zjit/` | lowering to zjit |
 | `src/jit/` | tiers, stubs, caches, code memory |
 | `src/link/` | AOT driver |
