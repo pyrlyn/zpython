@@ -5,7 +5,7 @@
 | Tool | Version | mise entry | Used for |
 |---|---|---|---|
 | Zig | 0.17.1 | `zig` | compiles zpython and runs the build (`build.zig`) |
-| LLVM | 22.1.8 | `conda:llvmdev` | the code generator for `zpython build` and for hot code in `zpython run`; T3 binds it |
+| LLVM | 22.1.8 | `conda:llvmdev` | the code generator for `zpython build` and for hot code in `zpython run` ([docs/LLVM.md](docs/LLVM.md)) |
 | CPython | 3.15.3 | `python` | the reference that tests compare with, the parser of the frontend until T49 (PLAN.md D5), and later the source of `lib/` |
 | mise | 2026.12.1 | `.github/workflows/ci.yml` | installs the tools above in CI |
 

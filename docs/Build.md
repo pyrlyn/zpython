@@ -17,7 +17,7 @@ tags:
 | Tool | Version | Used for |
 |---|---|---|
 | Zig | 0.17.1 | compiles zpython and runs the build |
-| LLVM | 22.1.8, as the conda-forge package `llvmdev` | planned code generator; today only its version is read |
+| LLVM | 22.1.8, as the conda-forge package `llvmdev` | planned code generator; [[LLVM]] binds it, and only the tests use it today |
 | CPython | 3.15.3 | the reference that tests compare with |
 
 [toolchain.md](../toolchain.md) is the reference for the versions: where each one is written and
@@ -26,7 +26,7 @@ the owner's decision.
 
 > [!warning] The build checks its tools
 > `build.zig` fails at compile time with any Zig other than the pinned one. It also runs
-> `llvm-config --version` when it is configured, so `llvm-config` must be on `PATH`; mise puts it
+> `llvm-config` when it is configured, for the version and the path of libLLVM, so `llvm-config` must be on `PATH`; mise puts it
 > there.
 
 ## Commands
@@ -50,6 +50,7 @@ the same.
 | `test` | `zig build test` | runs all tests |
 | `test-parser` | `zig build test-parser` | compares syntax trees with CPython's, part of `test` |
 | `fuzz-parser` | `zig build fuzz-parser` | reads damaged syntax trees for ten minutes; `-Dfuzz-seconds=30` for less |
+| – | `zig build test-llvm` | runs the tests of the [[LLVM]] binding alone |
 | `fmt` | `zig build fmt` | formats Zig sources in place |
 | – | `zig build fmt-check` | fails if a Zig source is not formatted |
 | `ci` | `zig build ci` | `fmt-check`, then the build, then `test` |
@@ -61,7 +62,7 @@ described in [[Usage]].
 
 ## Test
 
-`zig build test` runs these, among others:
+`zig build test` runs these checks:
 
 - the unit tests of `zpython`: the command line, the reader of syntax trees and their dump;
 - [test/parser.py](../test/parser.py), which compares `zpython ast` with CPython's `ast.dump` over
@@ -75,7 +76,8 @@ described in [[Usage]].
 - `zpython frob`, run from the built executable, which must print the unknown-command message to
   stderr and exit with code 2;
 - `python3` from `PATH`, which must report the language version `3.15`. CPython is the reference
-  for later tests, so the build fails when another version is first on `PATH`.
+  for later tests, so the build fails when another version is first on `PATH`;
+- `zig build test-llvm`, the tests of the [[LLVM]] binding.
 
 The differential tests against CPython that PLAN.md §9 describes do not exist yet; `test/run/` is
 an empty placeholder.

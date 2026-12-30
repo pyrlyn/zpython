@@ -81,19 +81,6 @@ pub fn build(b: *std.Build) void {
     harness_tests.step.dependOn(&reference_test.step);
     test_step.dependOn(&harness_tests.step);
 
-    // Each program in test/run under CPython and under every configuration
-    // that this zpython has. The arguments after `--` select programs by name.
-    const differential = b.addSystemCommand(&.{"python3"});
-    differential.setName("test/run against CPython");
-    differential.addFileArg(b.path("test/differential.py"));
-    differential.addArg("--zpython");
-    differential.addArtifactArg(exe);
-    differential.addDirectoryArg(b.path("test/run"));
-    differential.addPassthruArgs();
-    differential.has_side_effects = true;
-    differential.step.dependOn(&reference_test.step);
-    test_step.dependOn(&differential.step);
-
     const parser_test_step = b.step("test-parser", "Compare syntax trees with CPython's over its library");
     const parser_test = b.addSystemCommand(&.{"python3"});
     parser_test.setName("syntax trees against CPython");
@@ -141,6 +128,39 @@ pub fn build(b: *std.Build) void {
     parser_test_step.dependOn(&fuzz_test.step);
     b.step("fuzz-parser", "Read damaged syntax trees for ten minutes").dependOn(&fuzz.step);
 
+    // Each program in test/run under CPython and under every configuration
+    // that this zpython has. The arguments after `--` select programs by name.
+    const differential = b.addSystemCommand(&.{"python3"});
+    differential.setName("test/run against CPython");
+    differential.addFileArg(b.path("test/differential.py"));
+    differential.addArg("--zpython");
+    differential.addArtifactArg(exe);
+    differential.addDirectoryArg(b.path("test/run"));
+    differential.addPassthruArgs();
+    differential.has_side_effects = true;
+    differential.step.dependOn(&reference_test.step);
+    test_step.dependOn(&differential.step);
+
+    // Nothing here links libLLVM: the binding loads the file named below when
+    // something needs it.
+    const llvm_options = b.addOptions();
+    llvm_options.addOption([]const u8, "library", llvmLibrary(b));
+    llvm_options.addOption([]const u8, "version", llvm_version);
+    llvm_options.addOption([]const u8, "zig_exe", b.graph.zig_exe);
+
+    const llvm_test_step = b.step("test-llvm", "Run the tests of the LLVM binding");
+    const llvm_tests = b.addTest(.{ .root_module = llvmModule(b, "src/codegen/llvm/binding.zig", optimize, llvm_options) });
+    llvm_test_step.dependOn(&b.addRunArtifact(llvm_tests).step);
+
+    const on_demand = b.addRunArtifact(b.addExecutable(.{
+        .name = "llvm-on-demand",
+        .root_module = llvmModule(b, "src/codegen/llvm/on_demand.zig", optimize, llvm_options),
+    }));
+    on_demand.setName("libLLVM is loaded on demand");
+    on_demand.expectStdOutEqual("before: false\nafter: true\n");
+    llvm_test_step.dependOn(&on_demand.step);
+    test_step.dependOn(llvm_test_step);
+
     const fmt_step = b.step("fmt", "Format Zig sources in place");
     fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(zig_paths) }).step);
 
@@ -151,4 +171,24 @@ pub fn build(b: *std.Build) void {
     ci_step.dependOn(fmt_check_step);
     ci_step.dependOn(b.getInstallStep());
     ci_step.dependOn(test_step);
+}
+
+fn llvmModule(b: *std.Build, root: []const u8, optimize: std.builtin.OptimizeMode, options: *std.Build.Step.Options) *std.Build.Module {
+    const module = b.createModule(.{
+        .root_source_file = b.path(root),
+        .target = b.graph.host,
+        .optimize = optimize,
+        // dlopen, which also loads the libraries that libLLVM needs.
+        .link_libc = true,
+    });
+    module.addOptions("llvm_options", options);
+    return module;
+}
+
+/// The path of the shared libLLVM that `llvm-config` describes.
+fn llvmLibrary(b: *std.Build) []const u8 {
+    const files = std.mem.trim(u8, b.run(&.{ "llvm-config", "--link-shared", "--libfiles" }), " \r\n");
+    if (files.len == 0 or std.mem.findScalar(u8, files, ' ') != null)
+        std.process.fatal("zpython needs LLVM as one shared library, but llvm-config names \"{s}\"", .{files});
+    return files;
 }
