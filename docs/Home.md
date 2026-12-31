@@ -33,6 +33,7 @@ vault. The repository root is the vault; notes live in `docs/`.
 - [[Modules]]: what each directory and file of the repository holds.
 - [PLAN.md](../PLAN.md): the design, the decisions, the open questions, the phases and the list
   of tasks. It is the source of truth for the design.
+- [[remaining-work|Remaining work]]: what is still open, by priority, with links to the task cards.
 - [plan/](../plan/): one folder for each task (`task.md`, and `done.md` once it is closed).
 
 ## Research
